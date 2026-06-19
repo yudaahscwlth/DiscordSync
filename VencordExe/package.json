@@ -1,0 +1,16 @@
+{
+  "name": "lyric-sync",
+  "version": "1.0.0",
+  "description": "Discord Lyrics Status Sync — Sync your currently playing song lyrics to Discord custom status",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev"
+  },
+  "author": "Lyric Sync",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^33.0.0"
+  },
+  "dependencies": {}
+}

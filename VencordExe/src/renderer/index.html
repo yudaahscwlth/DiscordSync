@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lyric Sync — Discord Lyrics Status</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Custom Titlebar -->
+  <header class="titlebar" id="titlebar">
+    <div class="titlebar__left">
+      <div class="titlebar__logo">
+        <span class="titlebar__icon">♪</span>
+        <span class="titlebar__title">Lyric Sync</span>
+      </div>
+      <div class="titlebar__indicators">
+        <span class="indicator" id="indicator-media" title="Media Detection">
+          <span class="indicator__dot indicator__dot--inactive"></span>
+          <span class="indicator__label">Media</span>
+        </span>
+        <span class="indicator" id="indicator-discord" title="Discord Connection">
+          <span class="indicator__dot indicator__dot--inactive"></span>
+          <span class="indicator__label">Discord</span>
+        </span>
+      </div>
+    </div>
+    <div class="titlebar__right">
+      <button class="titlebar__btn" id="btn-minimize" title="Minimize">─</button>
+      <button class="titlebar__btn titlebar__btn--close" id="btn-close" title="Close to Tray">✕</button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="app">
+    <!-- Navigation Tabs -->
+    <nav class="tabs" id="tabs">
+      <button class="tab tab--active" data-tab="dashboard">
+        <span class="tab__icon">🎵</span> Dashboard
+      </button>
+      <button class="tab" data-tab="search">
+        <span class="tab__icon">🔍</span> Search
+      </button>
+      <button class="tab" data-tab="settings">
+        <span class="tab__icon">⚙️</span> Settings
+      </button>
+    </nav>
+
+    <!-- Dashboard Tab -->
+    <section class="panel panel--active" id="panel-dashboard">
+      <!-- Now Playing Card -->
+      <div class="now-playing" id="now-playing">
+        <div class="now-playing__visual">
+          <div class="now-playing__disc" id="disc">
+            <div class="now-playing__disc-inner">
+              <span class="now-playing__disc-note">♪</span>
+            </div>
+          </div>
+        </div>
+        <div class="now-playing__info">
+          <div class="now-playing__label">NOW PLAYING</div>
+          <h2 class="now-playing__title" id="np-title">No song detected</h2>
+          <p class="now-playing__artist" id="np-artist">Start playing music to begin</p>
+          <div class="now-playing__source" id="np-source"></div>
+        </div>
+        <div class="now-playing__controls">
+          <button class="sync-btn" id="btn-sync" title="Start Sync">
+            <span class="sync-btn__icon" id="sync-icon">▶</span>
+            <span class="sync-btn__label" id="sync-label">Start Sync</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Lyrics Panel -->
+      <div class="lyrics-panel" id="lyrics-panel">
+        <div class="lyrics-panel__header">
+          <h3 class="lyrics-panel__title">Lyrics</h3>
+          <span class="lyrics-panel__badge" id="lyrics-badge">—</span>
+        </div>
+        <div class="lyrics-panel__content" id="lyrics-content">
+          <div class="lyrics-panel__empty">
+            <span class="lyrics-panel__empty-icon">📝</span>
+            <p>Play a song or use Search to load lyrics</p>
+          </div>
+        </div>
+        <!-- Current line highlight card -->
+        <div class="current-line" id="current-line" style="display:none;">
+          <div class="current-line__label">♪ SYNCING TO DISCORD</div>
+          <p class="current-line__text" id="current-line-text">—</p>
+        </div>
+      </div>
+
+      <!-- Status Log -->
+      <div class="status-log" id="status-log">
+        <div class="status-log__header">
+          <span>Activity Log</span>
+          <button class="status-log__clear" id="btn-clear-log">Clear</button>
+        </div>
+        <div class="status-log__entries" id="log-entries">
+          <div class="status-log__entry status-log__entry--info">
+            <span class="status-log__time">—</span>
+            <span>Welcome to Lyric Sync! Connect Discord and play music to get started.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Search Tab -->
+    <section class="panel" id="panel-search">
+      <div class="search-panel">
+        <h3 class="search-panel__title">🔍 Manual Song Search</h3>
+        <p class="search-panel__desc">Can't detect your song automatically? Search for it here.</p>
+        
+        <div class="search-bar">
+          <input type="text" class="search-bar__input" id="search-input" 
+                 placeholder="Search song... e.g. 'Yoasobi Idol'" />
+          <button class="search-bar__btn" id="btn-search">Search</button>
+        </div>
+
+        <div class="search-results" id="search-results">
+          <!-- Results will be populated here -->
+        </div>
+      </div>
+    </section>
+
+    <!-- Settings Tab -->
+    <section class="panel" id="panel-settings">
+      <div class="settings-panel">
+        <h3 class="settings-panel__title">⚙️ Settings</h3>
+
+        <!-- Discord Connection -->
+        <div class="settings-group">
+          <div class="settings-group__header">
+            <h4>Discord Accounts Manager</h4>
+            <span class="settings-group__status" id="discord-status">Not Connected</span>
+          </div>
+
+          <!-- Active Account Card -->
+          <div class="active-account-card" id="active-account-card" style="display: none;">
+            <div class="account-profile">
+              <img class="account-avatar" id="active-avatar" src="" alt="Avatar" style="display: none;" />
+              <div class="account-avatar-placeholder" id="active-avatar-placeholder">U</div>
+              <div class="account-details">
+                <div class="account-name" id="active-name">Username</div>
+                <div class="account-meta" id="active-meta">Connected</div>
+              </div>
+            </div>
+            <button class="settings-field__btn settings-field__btn--danger" id="btn-disconnect">
+              Disconnect
+            </button>
+          </div>
+
+          <!-- Saved Accounts -->
+          <div class="saved-accounts-section" id="saved-accounts-section">
+            <label class="settings-field__label">Saved Accounts</label>
+            <div class="accounts-list" id="accounts-list">
+              <div class="accounts-list__empty">No saved accounts</div>
+            </div>
+          </div>
+
+          <!-- Add Account Form Wrapper -->
+          <div class="add-account-wrapper" style="margin-top: 16px; border-top: 1px solid var(--border); padding-top: 16px;">
+            <button class="settings-field__btn" id="btn-toggle-add-account" style="background: var(--bg-elevated); color: var(--text-secondary); width: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm); margin-bottom: 12px;">
+              ➕ Add Discord Account
+            </button>
+            
+            <div class="add-account-form" id="add-account-form" style="display: none;">
+              <div class="settings-field">
+                <label class="settings-field__label" for="token-input">Discord User Token</label>
+                <div class="settings-field__row">
+                  <input type="password" class="settings-field__input" id="token-input" 
+                         placeholder="Paste your Discord token here..." />
+                  <button class="settings-field__btn settings-field__btn--primary" id="btn-connect">
+                    Connect & Save
+                  </button>
+                </div>
+                <p class="settings-field__hint" id="discord-user-info"></p>
+              </div>
+
+              <!-- Token Guide -->
+              <details class="token-guide" id="token-guide">
+                <summary class="token-guide__summary">📖 Cara mendapatkan Discord Token</summary>
+                <div class="token-guide__content">
+                  <div class="token-guide__warning">
+                    ⚠️ <strong>PERINGATAN:</strong> Jangan pernah share token kamu ke siapapun! 
+                    Token memberikan akses penuh ke akun Discord kamu.
+                  </div>
+                  <ol class="token-guide__steps">
+                    <li>
+                      <strong>Buka Discord di Browser</strong> (atau Discord Desktop App)
+                      <br>Pergi ke <code>discord.com/app</code>
+                    </li>
+                    <li>
+                      <strong>Buka Developer Tools</strong>
+                      <br>Tekan <kbd>F12</kbd> atau <kbd>Ctrl + Shift + I</kbd>
+                    </li>
+                    <li>
+                      <strong>Pergi ke tab "Network"</strong>
+                      <br>Klik tab "Network" di bagian atas DevTools
+                    </li>
+                    <li>
+                      <strong>Filter request</strong>
+                      <br>Di kolom filter, ketik <code>science</code> atau <code>messages</code>
+                    </li>
+                    <li>
+                      <strong>Lakukan aksi di Discord</strong>
+                      <br>Kirim pesan atau ganti channel agar muncul request baru
+                    </li>
+                    <li>
+                      <strong>Klik salah satu request</strong>
+                      <br>Di panel kanan, cari bagian "Request Headers"
+                    </li>
+                    <li>
+                      <strong>Copy value dari "authorization"</strong>
+                      <br>Ini adalah token kamu. Copy dan paste di field di atas.
+                    </li>
+                  </ol>
+                  <div class="token-guide__alt">
+                    <strong>Cara Alternatif (Console):</strong>
+                    <br>Di tab Console DevTools, paste kode berikut:
+                    <div class="code-copy-wrapper">
+                      <pre><code id="console-code" class="selectable">(()=>{const m=[];webpackChunkdiscord_app.push([[""],{},e=>{for(let c in e.c)m.push(e.c[c])}]);for(const mod of m){try{const ex=mod?.exports;if(!ex)continue;for(const k of Object.keys(ex)){if(ex[k]?.getToken)return ex[k].getToken()}}catch{}}return"Not found"})()</code></pre>
+                      <button class="code-copy-btn" id="btn-copy-code" title="Copy to clipboard">📋 Copy</button>
+                    </div>
+                    <small>⚠️ Discord mungkin memblokir paste di console. Ketik <code class="selectable">allow pasting</code> terlebih dahulu lalu Enter, baru paste kode di atas.</small>
+                    <br><br>
+                    <strong>Kalau masih error, pakai cara Network tab di atas (lebih reliable).</strong>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sync Settings -->
+        <div class="settings-group">
+          <div class="settings-group__header">
+            <h4>Sync Settings</h4>
+          </div>
+
+          <div class="settings-field">
+            <label class="settings-field__label">Update Interval</label>
+            <div class="settings-field__row">
+              <select class="settings-field__select" id="setting-interval">
+                <option value="0">Real-time / 0 detik (⚠️ risiko tinggi)</option>
+                <option value="5000">5 seconds (aggressive)</option>
+                <option value="10000" selected>10 seconds (recommended)</option>
+                <option value="15000">15 seconds (safe)</option>
+                <option value="30000">30 seconds (very safe)</option>
+              </select>
+            </div>
+            <p class="settings-field__hint">
+              Semakin cepat interval, semakin tinggi risiko rate-limit Discord.
+            </p>
+          </div>
+
+          <div class="settings-field">
+            <label class="settings-field__label settings-field__label--toggle">
+              <input type="checkbox" id="setting-autoclear" checked />
+              <span class="toggle"></span>
+              Auto-clear status saat musik berhenti
+            </label>
+          </div>
+
+          <div class="settings-field">
+            <label class="settings-field__label settings-field__label--toggle">
+              <input type="checkbox" id="setting-showartist" checked />
+              <span class="toggle"></span>
+              Tampilkan nama artis di status
+            </label>
+          </div>
+
+          <div class="settings-field">
+            <label class="settings-field__label">Status Emoji</label>
+            <div class="settings-field__row">
+              <select class="settings-field__select" id="setting-emoji">
+                <option value="🎵">🎵 Music Note</option>
+                <option value="🎶">🎶 Double Notes</option>
+                <option value="🎤">🎤 Microphone</option>
+                <option value="🎧">🎧 Headphones</option>
+                <option value="💜">💜 Purple Heart</option>
+                <option value="✨">✨ Sparkles</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Reset Application -->
+        <div class="settings-group settings-group--danger">
+          <div class="settings-group__header">
+            <h4>Reset Application</h4>
+          </div>
+          <p class="settings-field__hint" style="color: var(--text-secondary); margin-bottom: 12px; font-size: 12px;">
+            Hapus semua daftar akun tersimpan dan putuskan sesi aktif. Ini juga akan menghapus seluruh data cookies, cache, dan data sesi internal Electron.
+          </p>
+          <button class="settings-field__btn settings-field__btn--danger" id="btn-clear-all-data" style="width: 100%;">
+            🗑️ Clear Cookies & Reset Config
+          </button>
+        </div>
+
+        <!-- About -->
+        <div class="settings-group settings-group--about">
+          <p class="about-text">
+            <strong>Lyric Sync v1.0</strong> — Made with 💜
+            <br><small>Sync your currently playing lyrics to Discord custom status.</small>
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

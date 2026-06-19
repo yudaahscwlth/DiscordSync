@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lyric Sync - Discord Custom Status</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="logo-area">
+        <span class="logo-icon">🎵</span>
+        <h1 class="logo-text">Lyric Sync</h1>
+      </div>
+      <div class="status-indicators">
+        <div class="indicator" id="indicator-media" title="Status Pemutar Musik">
+          <span class="indicator-dot offline"></span>
+          <span class="indicator-label">Media</span>
+        </div>
+        <div class="indicator" id="indicator-discord" title="Status Koneksi Discord">
+          <span class="indicator-dot offline"></span>
+          <span class="indicator-label">Discord</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="app-tabs">
+      <button class="tab-btn active" data-tab="tab-dashboard">
+        <span class="tab-icon">📊</span> Dashboard
+      </button>
+      <button class="tab-btn" data-tab="tab-accounts">
+        <span class="tab-icon">👤</span> Akun
+      </button>
+      <button class="tab-btn" data-tab="tab-settings">
+        <span class="tab-icon">⚙️</span> Pengaturan
+      </button>
+    </nav>
+
+    <!-- Content Sections -->
+    <main class="app-content">
+      
+      <!-- TAB 1: DASHBOARD -->
+      <section id="tab-dashboard" class="content-pane active">
+        <!-- Now Playing Card -->
+        <div class="now-playing-card">
+          <div class="vinyl-container">
+            <div class="vinyl-record" id="vinyl-record">
+              <div class="vinyl-center"></div>
+            </div>
+          </div>
+          <div class="track-details">
+            <span class="card-subtitle" id="track-source-label">TIDAK ADA LAGU</span>
+            <h2 class="track-title" id="track-title">Tidak ada musik terdeteksi</h2>
+            <p class="track-artist" id="track-artist">Putar lagu di Spotify Web, YT Music, atau YouTube</p>
+          </div>
+          <div class="sync-action">
+            <button class="action-btn pause-btn" id="btn-toggle-sync-active" disabled>
+              Pause Sync
+            </button>
+          </div>
+        </div>
+
+        <!-- Lyrics Sync Viewer -->
+        <div class="lyrics-card">
+          <div class="card-header">
+            <h3 class="card-title">Visualisasi Lirik</h3>
+            <span class="badge" id="lyrics-sync-type">Unsynced</span>
+          </div>
+          <div class="lyrics-scroll-container">
+            <div class="lyrics-view" id="lyrics-viewer">
+              <div class="lyric-line previous" id="lyric-prev">...</div>
+              <div class="lyric-line active" id="lyric-current">Lirik akan muncul di sini saat lagu diputar</div>
+              <div class="lyric-line next" id="lyric-next">...</div>
+            </div>
+          </div>
+          <div class="sync-discord-status">
+            <span class="status-label">SYNCING TO DISCORD</span>
+            <div class="status-preview" id="discord-status-preview">Menunggu musik...</div>
+          </div>
+        </div>
+
+        <!-- Activity Log Console -->
+        <div class="log-card">
+          <div class="card-header">
+            <h3 class="card-title">Log Aktivitas</h3>
+            <button class="text-link-btn" id="btn-clear-logs">Clear</button>
+          </div>
+          <div class="log-console" id="log-console">
+            <!-- Log items injected by JS -->
+            <div class="log-item info">
+              <span class="log-time">00:00:00</span>
+              <span class="log-text">Menunggu sambungan...</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: ACCOUNTS -->
+      <section id="tab-accounts" class="content-pane">
+        <!-- Active Profile Card -->
+        <div class="account-card" id="active-account-card">
+          <h3 class="pane-section-title">Akun Aktif</h3>
+          <div class="active-profile-info" id="active-profile-details">
+            <div class="profile-avatar-placeholder">❓</div>
+            <div class="profile-text">
+              <span class="profile-name">Belum Terhubung</span>
+              <span class="profile-status">Hubungkan token Discord untuk memulai</span>
+            </div>
+            <button class="action-btn disconnect-btn" id="btn-disconnect" style="display: none;">Putuskan</button>
+          </div>
+        </div>
+
+        <!-- Add Profile Form -->
+        <div class="account-card">
+          <h3 class="pane-section-title">Tambah Profil Token</h3>
+          <form id="form-add-account" class="add-account-form">
+            <div class="form-group">
+              <label for="acc-name">Label / Nama Akun</label>
+              <input type="text" id="acc-name" placeholder="Misal: Akun Utama, Akun Alt" required autocomplete="off">
+            </div>
+            <div class="form-group">
+              <label for="acc-token">Discord User Token</label>
+              <div class="token-input-wrapper">
+                <input type="password" id="acc-token" placeholder="Masukkan token Discord Anda" required autocomplete="new-password">
+                <button type="button" id="btn-toggle-token-visibility" class="visibility-toggle">👁️</button>
+              </div>
+              <p class="help-text">
+                Jangan pernah membagikan token Anda kepada siapapun! 
+                <a href="#" id="link-token-instructions" class="text-link">Cara mendapatkan token?</a>
+              </p>
+            </div>
+            <button type="submit" class="primary-submit-btn">Simpan Profil Akun</button>
+          </form>
+        </div>
+
+        <!-- Saved Profiles List -->
+        <div class="account-card">
+          <h3 class="pane-section-title">Daftar Akun Tersimpan</h3>
+          <div class="profiles-list" id="saved-profiles-list">
+            <!-- Items injected by JS -->
+            <p class="empty-list-text">Tidak ada akun tersimpan.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SETTINGS -->
+      <section id="tab-settings" class="content-pane">
+        <!-- Sync Config Card -->
+        <div class="settings-card">
+          <h3 class="pane-section-title">Opsi Sinkronisasi</h3>
+          
+          <div class="settings-row">
+            <div class="setting-desc">
+              <span class="setting-name">Aktifkan Sinkronisasi Lirik</span>
+              <span class="setting-sub">Kirim status lirik secara otomatis ke Discord</span>
+            </div>
+            <label class="switch-toggle">
+              <input type="checkbox" id="setting-sync-toggle" checked>
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="settings-row">
+            <div class="setting-desc">
+              <span class="setting-name">Reset Sesi Saat Browser Ditutup</span>
+              <span class="setting-sub">Keamanan ekstra, sesi aktif akan di-logout saat browser di-restart</span>
+            </div>
+            <label class="switch-toggle disabled">
+              <input type="checkbox" id="setting-session-reset" checked disabled>
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="settings-row">
+            <div class="setting-desc">
+              <span class="setting-name">Interval Update Status</span>
+              <span class="setting-sub">Semakin cepat, semakin tinggi risiko rate-limit Discord</span>
+            </div>
+            <select class="setting-select" id="setting-interval">
+              <option value="0">Real-time / 0 detik (⚠️ risiko tinggi)</option>
+              <option value="5000">5 detik (agresif)</option>
+              <option value="10000" selected>10 detik (rekomendasi)</option>
+              <option value="15000">15 detik (aman)</option>
+              <option value="30000">30 detik (sangat aman)</option>
+            </select>
+          </div>
+
+          <div class="settings-row">
+            <div class="setting-desc">
+              <span class="setting-name">Tampilkan Nama Artis</span>
+              <span class="setting-sub">Sertakan nama penyanyi di status Discord</span>
+            </div>
+            <label class="switch-toggle">
+              <input type="checkbox" id="setting-show-artist" checked>
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="settings-row">
+            <div class="setting-desc">
+              <span class="setting-name">Emoji Status</span>
+              <span class="setting-sub">Emoji yang ditampilkan di samping lirik</span>
+            </div>
+            <select class="setting-select" id="setting-emoji">
+              <option value="🎵">🎵 Nada Musik</option>
+              <option value="🎶">🎶 Nada Ganda</option>
+              <option value="🎤">🎤 Mikrofon</option>
+              <option value="🎧">🎧 Headphone</option>
+              <option value="💜">💜 Hati Ungu</option>
+              <option value="✨">✨ Kilauan</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Media Sources Card -->
+        <div class="settings-card">
+          <h3 class="pane-section-title">Sumber Media Yang Diizinkan</h3>
+          
+          <div class="settings-row">
+            <div class="setting-desc">
+              <span class="setting-name">YouTube Music</span>
+              <span class="setting-sub">Sinkronisasi lagu dari music.youtube.com</span>
+            </div>
+            <label class="switch-toggle">
+              <input type="checkbox" id="setting-source-ytmusic" checked>
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="settings-row">
+            <div class="setting-desc">
+              <span class="setting-name">Spotify</span>
+              <span class="setting-sub">Sinkronisasi lagu dari open.spotify.com</span>
+            </div>
+            <label class="switch-toggle">
+              <input type="checkbox" id="setting-source-spotify" checked>
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="settings-row">
+            <div class="setting-desc">
+              <span class="setting-name">YouTube (Regular)</span>
+              <span class="setting-sub">Sinkronisasi dari video youtube.com biasa</span>
+            </div>
+            <label class="switch-toggle">
+              <input type="checkbox" id="setting-source-youtube" checked>
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <!-- About Card -->
+        <div class="settings-card">
+          <h3 class="pane-section-title">Tentang Lyric Sync</h3>
+          <div class="about-info">
+            <p><strong>Lyric Sync Extension v1.0.0</strong></p>
+            <p>Menyinkronkan lirik musik web secara real-time ke Discord Custom Status menggunakan API Discord User internal.</p>
+            <p class="warning-box">
+              ⚠️ <strong>Peringatan:</strong> Penggunaan token pengguna internal (User Token) melanggar Ketentuan Layanan Discord. Gunakan risiko Anda sendiri!
+            </p>
+          </div>
+        </div>
+
+        <!-- How To Use Modal-like Box -->
+        <div class="settings-card instruction-card" id="token-guide-box" style="display: none;">
+          <div class="card-header">
+            <h4 class="card-title">Cara Mendapatkan Token Discord</h4>
+            <button class="text-link-btn" id="btn-close-guide">Tutup</button>
+          </div>
+          <ol class="guide-steps">
+            <li>Buka Discord di web browser (Brave/Chrome) dan login.</li>
+            <li>Tekan tombol F12 untuk membuka <strong>Developer Tools</strong>.</li>
+            <li>Masuk ke tab <strong>Console</strong>.</li>
+            <li>Salin dan tempel kode berikut, lalu tekan Enter:
+              <pre class="code-snippet"><code>(webpackChunkdiscord_app ? webpackChunkdiscord_app.push([[''], {}, e => { for (const n in e.c) if (e.c[n].exports && e.c[n].exports.default && e.c[n].exports.default.getToken) console.log("%cToken Anda: %c" + e.c[n].exports.default.getToken(), "color: green; font-size: 14px;", "color: red; font-size: 14px; font-weight: bold;") }]) : console.error("Buka di tab Discord!"))</code></pre>
+            </li>
+            <li>Salin teks merah token Anda dan simpan ke kolom tambah akun di ekstensi ini.</li>
+          </ol>
+        </div>
+      </section>
+      
+    </main>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
