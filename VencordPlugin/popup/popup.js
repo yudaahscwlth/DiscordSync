@@ -309,6 +309,7 @@ async function loadState() {
     const settings = response.settings;
     document.getElementById('setting-interval').value = settings.updateInterval.toString();
     document.getElementById('setting-show-artist').checked = settings.showArtist;
+    document.getElementById('setting-romaji-toggle').checked = settings.romajiTranslation !== false;
     document.getElementById('setting-emoji').value = settings.emoji;
     
     // Load media sources checkboxes
@@ -417,6 +418,7 @@ document.getElementById('setting-sync-toggle').addEventListener('change', (e) =>
 function saveSettings() {
   const updateInterval = parseInt(document.getElementById('setting-interval').value, 10);
   const showArtist = document.getElementById('setting-show-artist').checked;
+  const romajiTranslation = document.getElementById('setting-romaji-toggle').checked;
   const emoji = document.getElementById('setting-emoji').value;
   const sourceSpotify = document.getElementById('setting-source-spotify').checked;
   const sourceYoutubeMusic = document.getElementById('setting-source-ytmusic').checked;
@@ -425,6 +427,7 @@ function saveSettings() {
   const settings = { 
     updateInterval, 
     showArtist, 
+    romajiTranslation,
     emoji,
     sourceSpotify,
     sourceYoutubeMusic,
@@ -448,6 +451,7 @@ function saveSettings() {
 // Add event listeners for settings inputs
 document.getElementById('setting-interval').addEventListener('change', saveSettings);
 document.getElementById('setting-show-artist').addEventListener('change', saveSettings);
+document.getElementById('setting-romaji-toggle').addEventListener('change', saveSettings);
 document.getElementById('setting-emoji').addEventListener('change', saveSettings);
 document.getElementById('setting-source-spotify').addEventListener('change', saveSettings);
 document.getElementById('setting-source-ytmusic').addEventListener('change', saveSettings);

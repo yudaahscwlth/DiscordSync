@@ -1,6 +1,7 @@
 import DiscordStatus from './services/discord-status.js';
 import LyricsSyncer from './services/lyrics-syncer.js';
 import LyricsFetcher from './services/lyrics-fetcher.js';
+import { transliterateLRC, transliteratePlain } from './services/romaji-translator.js';
 
 const statusClient = new DiscordStatus();
 const syncer = new LyricsSyncer();
@@ -15,7 +16,8 @@ const DEFAULT_SETTINGS = {
   emoji: '🎵',
   sourceSpotify: true,
   sourceYoutubeMusic: true,
-  sourceYoutube: true
+  sourceYoutube: true,
+  romajiTranslation: true
 };
 
 // Initialize status client and syncer state from storage
@@ -126,16 +128,31 @@ async function disconnectActive() {
 
 // Search and trigger lyrics synchronization
 async function triggerSongSync(song) {
-  const data = await chrome.storage.local.get(['syncEnabled', 'activeToken']);
+  const data = await chrome.storage.local.get(['syncEnabled', 'activeToken', 'settings']);
   if (data.syncEnabled === false || !data.activeToken) {
     return;
   }
+
+  const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
 
   syncer.stop();
   await addLog('info', `Mencari lirik: "${song.title}" - ${song.artist}`);
   const result = await fetcher.fetchLyrics(song.title, song.artist, song.duration / 1000);
 
   if (result.success) {
+    // Apply Romaji transliteration if enabled
+    if (settings.romajiTranslation) {
+      try {
+        if (result.syncedLyrics) {
+          result.syncedLyrics = await transliterateLRC(result.syncedLyrics);
+        } else if (result.plainLyrics) {
+          result.plainLyrics = await transliteratePlain(result.plainLyrics);
+        }
+      } catch (err) {
+        console.error('[Background] Romaji transliteration failed:', err);
+      }
+    }
+
     const lState = {
       syncedLyrics: result.syncedLyrics,
       plainLyrics: result.plainLyrics,
@@ -414,10 +431,10 @@ async function handleMessage(message, sender) {
       }
 
       // If current song is from a disabled source, clear it
+      let isSourceDisabled = false;
       const currentData = await chrome.storage.local.get(['currentSong']);
       if (currentData.currentSong && settings) {
         const domain = currentData.currentSong.domain || '';
-        let isSourceDisabled = false;
         if (domain.includes('spotify.com') && fullSettings.sourceSpotify === false) isSourceDisabled = true;
         if (domain.includes('music.youtube.com') && fullSettings.sourceYoutubeMusic === false) isSourceDisabled = true;
         if (domain.includes('youtube.com') && !domain.includes('music.youtube.com') && fullSettings.sourceYoutube === false) isSourceDisabled = true;
@@ -430,6 +447,14 @@ async function handleMessage(message, sender) {
           chrome.runtime.sendMessage({ type: 'LYRICS_LOADED', lyricsState: null }).catch(() => {});
           await addLog('info', 'Sumber media dinonaktifkan. Sinkronisasi dihentikan.');
         }
+      }
+
+      // Re-trigger song sync to instantly apply changes (like Romaji toggle)
+      const syncStatus = await chrome.storage.local.get(['syncEnabled']);
+      if (currentData.currentSong && syncStatus.syncEnabled !== false && !isSourceDisabled) {
+        triggerSongSync(currentData.currentSong).catch(err => {
+          console.error('[Background] Error re-triggering sync:', err);
+        });
       }
 
       await addLog('info', 'Pengaturan berhasil diperbarui.');
