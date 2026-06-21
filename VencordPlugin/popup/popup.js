@@ -24,10 +24,10 @@ const toggleEye = document.getElementById('btn-toggle-token-visibility');
 toggleEye.addEventListener('click', () => {
   if (tokenInput.type === 'password') {
     tokenInput.type = 'text';
-    toggleEye.textContent = '🔒';
+    toggleEye.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M53.92,34.62A8,8,0,1,0,42.08,45.38L61.32,66.55C25,88.84,9.38,123.2,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208a127.11,127.11,0,0,0,52.07-10.83l22,24.21a8,8,0,1,0,11.84-10.76Zm47.33,75.84,41.67,45.85a32,32,0,0,1-41.67-45.85ZM128,192c-30.78,0-57.67-11.19-79.93-33.25A133.16,133.16,0,0,1,25,128c4.69-8.79,19.66-33.39,47.35-49.38l18,19.75a48,48,0,0,0,63.66,70l14.73,16.2A112,112,0,0,1,128,192Zm6-95.43a8,8,0,0,1,3-15.72,48.16,48.16,0,0,1,38.77,42.64,8,8,0,0,1-7.22,8.71,6.39,6.39,0,0,1-.75,0,8,8,0,0,1-8-7.26A32.09,32.09,0,0,0,134,96.57Zm113.28,34.69c-.42.94-10.55,23.37-33.36,43.8a8,8,0,1,1-10.67-11.92A132.77,132.77,0,0,0,231.05,128a133.15,133.15,0,0,0-23.12-30.77C185.67,75.19,158.78,64,128,64a118.37,118.37,0,0,0-19.36,1.57A8,8,0,1,1,106,49.79,134,134,0,0,1,128,48c34.88,0,66.57,13.26,91.66,38.35,18.83,18.83,27.3,37.62,27.65,38.41A8,8,0,0,1,247.31,131.26Z"/></svg>';
   } else {
     tokenInput.type = 'password';
-    toggleEye.textContent = '👁️';
+    toggleEye.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M247.31,124.76c-.35-.79-8.82-19.58-27.65-38.41C194.57,61.26,162.88,48,128,48S61.43,61.26,36.34,86.35C17.51,105.18,9,124,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208s66.57-13.26,91.66-38.34c18.83-18.83,27.3-37.61,27.65-38.4A8,8,0,0,0,247.31,124.76ZM128,192c-30.78,0-57.67-11.19-79.93-33.25A133.47,133.47,0,0,1,25,128,133.33,133.33,0,0,1,48.07,97.25C70.33,75.19,97.22,64,128,64s57.67,11.19,79.93,33.25A133.46,133.46,0,0,1,231.05,128C223.84,141.46,192.43,192,128,192Zm0-112a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Z"/></svg>';
   }
 });
 
@@ -69,8 +69,7 @@ function renderLogs(logs) {
     container.appendChild(el);
   });
   
-  // Auto-scroll logs to bottom
-  container.scrollTop = container.scrollHeight;
+  // Scroll position is left natural so it stays in place when updated
 }
 
 // Render Saved Profiles
@@ -136,10 +135,10 @@ function renderActiveProfile(activeAccount, activeUser) {
   const disconnectBtn = document.getElementById('btn-disconnect');
   
   if (activeAccount && activeUser) {
-    let avatarHtml = `<div class="profile-avatar-placeholder">👤</div>`;
+    let avatarHtml = `<div class="profile-avatar-placeholder"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M230.92,212c-15.23-26.33-38.7-45.21-66.09-54.16a72,72,0,1,0-73.66,0C63.78,166.78,40.31,185.66,25.08,212a8,8,0,1,0,13.85,8c18.84-32.56,52.14-52,89.07-52s70.23,19.44,89.07,52a8,8,0,1,0,13.85-8ZM72,96a56,56,0,1,1,56,56A56.06,56.06,0,0,1,72,96Z"/></svg></div>`;
     if (activeUser.avatar) {
       const avatarUrl = `https://cdn.discordapp.com/avatars/${activeUser.id}/${activeUser.avatar}.png?size=80`;
-      avatarHtml = `<img src="${avatarUrl}" class="profile-avatar" onerror="this.src='https://cdn.discordapp.com/embed/avatars/0.png';">`;
+      avatarHtml = `<div class="profile-avatar-placeholder"><img src="${avatarUrl}" class="profile-avatar" onerror="this.src='https://cdn.discordapp.com/embed/avatars/0.png';"></div>`;
     }
     
     details.innerHTML = `
@@ -155,7 +154,7 @@ function renderActiveProfile(activeAccount, activeUser) {
     setIndicator('discord', true);
   } else {
     details.innerHTML = `
-      <div class="profile-avatar-placeholder">❓</div>
+      <div class="profile-avatar-placeholder"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></div>
       <div class="profile-text">
         <span class="profile-name">Belum Terhubung</span>
         <span class="profile-status">Hubungkan token Discord untuk memulai</span>
@@ -309,6 +308,7 @@ async function loadState() {
     const settings = response.settings;
     document.getElementById('setting-interval').value = settings.updateInterval.toString();
     document.getElementById('setting-show-artist').checked = settings.showArtist;
+    document.getElementById('setting-session-reset').checked = settings.resetSessionOnClose !== false;
     document.getElementById('setting-romaji-toggle').checked = settings.romajiTranslation !== false;
     document.getElementById('setting-emoji').value = settings.emoji;
     
@@ -418,6 +418,7 @@ document.getElementById('setting-sync-toggle').addEventListener('change', (e) =>
 function saveSettings() {
   const updateInterval = parseInt(document.getElementById('setting-interval').value, 10);
   const showArtist = document.getElementById('setting-show-artist').checked;
+  const resetSessionOnClose = document.getElementById('setting-session-reset').checked;
   const romajiTranslation = document.getElementById('setting-romaji-toggle').checked;
   const emoji = document.getElementById('setting-emoji').value;
   const sourceSpotify = document.getElementById('setting-source-spotify').checked;
@@ -427,6 +428,7 @@ function saveSettings() {
   const settings = { 
     updateInterval, 
     showArtist, 
+    resetSessionOnClose,
     romajiTranslation,
     emoji,
     sourceSpotify,
@@ -451,6 +453,7 @@ function saveSettings() {
 // Add event listeners for settings inputs
 document.getElementById('setting-interval').addEventListener('change', saveSettings);
 document.getElementById('setting-show-artist').addEventListener('change', saveSettings);
+document.getElementById('setting-session-reset').addEventListener('change', saveSettings);
 document.getElementById('setting-romaji-toggle').addEventListener('change', saveSettings);
 document.getElementById('setting-emoji').addEventListener('change', saveSettings);
 document.getElementById('setting-source-spotify').addEventListener('change', saveSettings);

@@ -875,6 +875,12 @@ input:checked + .switch-slider:before {
   line-height: 1.4;
 }
 
+.warning-box i {
+  vertical-align: middle;
+  margin-right: 4px;
+  font-size: 13px;
+}
+
 /* Guide box instructions */
 .instruction-card {
   animation: fadeIn 0.3s ease;
@@ -932,4 +938,10 @@ input:checked + .switch-slider:before {
 .setting-select:focus {
   border-color: var(--primary-purple);
   box-shadow: 0 0 6px rgba(139, 92, 246, 0.3);
+}
+
+.ph-svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: middle;
 }

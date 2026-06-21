@@ -17,7 +17,8 @@ const DEFAULT_SETTINGS = {
   sourceSpotify: true,
   sourceYoutubeMusic: true,
   sourceYoutube: true,
-  romajiTranslation: true
+  romajiTranslation: true,
+  resetSessionOnClose: true
 };
 
 // Initialize status client and syncer state from storage
@@ -508,15 +509,25 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 // Clear sessions on browser startup (Reset active token on close)
 chrome.runtime.onStartup.addListener(async () => {
-  console.log('[Background] Browser started. Resetting active status and session tokens.');
-  await chrome.storage.local.remove(['activeToken', 'activeAccount', 'activeUser', 'currentSong', 'lyricsState', 'activeLyric']);
-  await addLog('info', 'Aplikasi dimulai. Sesi sebelumnya telah di-reset.');
+  console.log('[Background] Browser started. Checking resetSessionOnClose setting.');
+  const data = await chrome.storage.local.get(['settings']);
+  const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  if (settings.resetSessionOnClose) {
+    await chrome.storage.local.remove(['activeToken', 'activeAccount', 'activeUser', 'currentSong', 'lyricsState', 'activeLyric']);
+    await addLog('info', 'Aplikasi dimulai. Sesi sebelumnya telah di-reset (Pengaturan Reset Sesi Aktif).');
+  } else {
+    await addLog('info', 'Aplikasi dimulai. Sesi sebelumnya dipertahankan.');
+  }
 });
 
 // Clear sessions on extension install / update
 chrome.runtime.onInstalled.addListener(async (details) => {
   if (details.reason === 'install' || details.reason === 'update') {
-    await chrome.storage.local.remove(['activeToken', 'activeAccount', 'activeUser', 'currentSong', 'lyricsState', 'activeLyric']);
-    await addLog('info', 'Ekstensi dipasang/diperbarui. Sesi di-reset.');
+    const data = await chrome.storage.local.get(['settings']);
+    const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+    if (settings.resetSessionOnClose) {
+      await chrome.storage.local.remove(['activeToken', 'activeAccount', 'activeUser', 'currentSong', 'lyricsState', 'activeLyric']);
+      await addLog('info', 'Ekstensi dipasang/diperbarui. Sesi di-reset.');
+    }
   }
 });
