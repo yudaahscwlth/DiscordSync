@@ -4,12 +4,33 @@
  */
 
 /**
- * Checks if a string contains Japanese Hiragana, Katakana, or Kanji characters.
+ * Checks if a string contains CJKK (Chinese, Japanese, Korean) characters.
  * @param {string} text 
  * @returns {boolean}
  */
-export function hasJapanese(text) {
-  return /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]/.test(text);
+export function hasCJKK(text) {
+  return /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\uac00-\ud7a3\u1100-\u11ff\u3130-\u318f]/.test(text);
+}
+
+/**
+ * Detect overall CJKK language (ja, zh-CN, or ko) of the lyrics block.
+ * If there is Hangul, it is classified as 'ko'.
+ * If there is Hiragana or Katakana, it is classified as 'ja'.
+ * If there are CJK characters but no Hangul/Hiragana/Katakana, it is 'zh-CN'.
+ */
+export function detectSongLanguage(text) {
+  const hasHangul = /[\uac00-\ud7a3\u1100-\u11ff\u3130-\u318f]/.test(text);
+  const hasKana = /[\u3040-\u309f\u30a0-\u30ff\uff66-\uff9f]/.test(text);
+  const hasCJK = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(text);
+
+  if (hasHangul) {
+    return 'ko';
+  } else if (hasKana) {
+    return 'ja';
+  } else if (hasCJK) {
+    return 'zh-CN';
+  }
+  return null;
 }
 
 /**
@@ -17,11 +38,11 @@ export function hasJapanese(text) {
  * @param {string} text - The input Japanese text
  * @returns {Promise<string|null>} Romaji representation or null on failure
  */
-export async function fetchRomaji(text) {
+export async function fetchRomaji(text, lang = 'auto') {
   if (!text || text.trim() === '') return '';
   
   try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=en&dt=rm&q=${encodeURIComponent(text)}`;
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${lang}&tl=en&dt=rm&q=${encodeURIComponent(text)}`;
     const response = await fetch(url, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -69,8 +90,8 @@ export async function transliterateLRC(lrcText) {
       const timestamp = match[1];
       const text = match[5].trim();
       parsedLines.push({ type: 'lrc', timestamp, text, originalLine: rawLine });
-      // Only translate if the line contains Japanese characters to avoid mangling English/Romaji lines
-      if (text.length > 0 && hasJapanese(text)) {
+      // Only translate if the line contains CJKK characters to avoid mangling English/Romaji lines
+      if (text.length > 0 && hasCJKK(text)) {
         textsToTranslate.push({ index: parsedLines.length - 1, text });
       }
     } else {
@@ -79,15 +100,20 @@ export async function transliterateLRC(lrcText) {
   }
 
   if (textsToTranslate.length === 0) {
-    console.log('[RomajiTranslator] Synced lyrics do not contain Japanese. Skipping transliteration.');
+    console.log('[RomajiTranslator] Synced lyrics do not contain Japanese, Chinese or Korean. Skipping transliteration.');
     return lrcText;
   }
 
   // Join lines with pipe ' | ' to do single batch translation
   const joinedText = textsToTranslate.map(item => item.text).join(' | ');
+  const lang = detectSongLanguage(joinedText) || 'auto';
 
-  console.log(`[RomajiTranslator] Translating ${textsToTranslate.length} lines of synced Japanese lyrics...`);
-  const romajiResult = await fetchRomaji(joinedText);
+  let langLabel = 'Japanese (Romaji)';
+  if (lang === 'zh-CN') langLabel = 'Chinese (Pinyin)';
+  else if (lang === 'ko') langLabel = 'Korean (Romanized)';
+
+  console.log(`[RomajiTranslator] Translating ${textsToTranslate.length} lines of synced ${langLabel} lyrics...`);
+  const romajiResult = await fetchRomaji(joinedText, lang);
   if (!romajiResult) {
     console.warn('[RomajiTranslator] API failed. Falling back to original Kanji.');
     return lrcText;
@@ -132,21 +158,26 @@ export async function transliteratePlain(plainText) {
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i].trim();
     parsedLines.push({ text, originalLine: lines[i] });
-    // Only translate if the line contains Japanese characters to avoid mangling English/Romaji lines
-    if (text.length > 0 && hasJapanese(text)) {
+    // Only translate if the line contains CJKK characters to avoid mangling English/Romaji lines
+    if (text.length > 0 && hasCJKK(text)) {
       textsToTranslate.push({ index: parsedLines.length - 1, text });
     }
   }
 
   if (textsToTranslate.length === 0) {
-    console.log('[RomajiTranslator] Plain lyrics do not contain Japanese. Skipping transliteration.');
+    console.log('[RomajiTranslator] Plain lyrics do not contain Japanese, Chinese or Korean. Skipping transliteration.');
     return plainText;
   }
 
   const joinedText = textsToTranslate.map(item => item.text).join(' | ');
+  const lang = detectSongLanguage(joinedText) || 'auto';
 
-  console.log(`[RomajiTranslator] Translating ${textsToTranslate.length} lines of plain Japanese lyrics...`);
-  const romajiResult = await fetchRomaji(joinedText);
+  let langLabel = 'Japanese (Romaji)';
+  if (lang === 'zh-CN') langLabel = 'Chinese (Pinyin)';
+  else if (lang === 'ko') langLabel = 'Korean (Romanized)';
+
+  console.log(`[RomajiTranslator] Translating ${textsToTranslate.length} lines of plain ${langLabel} lyrics...`);
+  const romajiResult = await fetchRomaji(joinedText, lang);
   if (!romajiResult) {
     console.warn('[RomajiTranslator] API failed. Falling back to original Kanji.');
     return plainText;

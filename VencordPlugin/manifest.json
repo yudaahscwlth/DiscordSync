@@ -10,7 +10,8 @@
   ],
   "host_permissions": [
     "https://discord.com/*",
-    "https://lrclib.net/*"
+    "https://lrclib.net/*",
+    "https://translate.googleapis.com/*"
   ],
   "background": {
     "service_worker": "background.js",
