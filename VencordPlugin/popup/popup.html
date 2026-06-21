@@ -309,9 +309,7 @@
                 >
               </div>
               <select class="setting-select" id="setting-interval">
-                <option value="0">
-                  Real-time / 0 detik (⚠️ risiko tinggi)
-                </option>
+                <option value="0">0 detik ( risiko tinggi)</option>
                 <option value="5000">5 detik (agresif)</option>
                 <option value="10000" selected>10 detik (rekomendasi)</option>
                 <option value="15000">15 detik (aman)</option>
@@ -353,14 +351,18 @@
                   >Emoji yang ditampilkan di samping lirik</span
                 >
               </div>
-              <select class="setting-select" id="setting-emoji">
-                <option value="🎵">🎵 Nada Musik</option>
-                <option value="🎶">🎶 Nada Ganda</option>
-                <option value="🎤">🎤 Mikrofon</option>
-                <option value="🎧">🎧 Headphone</option>
-                <option value="💜">💜 Hati Ungu</option>
-                <option value="✨">✨ Kilauan</option>
-              </select>
+              <div class="emoji-select-wrapper" style="display: flex; flex-direction: column; align-items: flex-end; gap: 6px;">
+                <select class="setting-select" id="setting-emoji">
+                  <option value="🎵">🎵 Nada Musik</option>
+                  <option value="🎶">🎶 Nada Ganda</option>
+                  <option value="🎤">🎤 Mikrofon</option>
+                  <option value="🎧">🎧 Headphone</option>
+                  <option value="💜">💜 Hati Ungu</option>
+                  <option value="✨">✨ Kilauan</option>
+                  <option value="custom">Custom...</option>
+                </select>
+                <input type="text" id="setting-emoji-custom" class="setting-select" placeholder="Emoji..." style="display: none; width: 60px; text-align: center;" maxlength="10" />
+              </div>
             </div>
           </div>
 
@@ -466,6 +468,19 @@
         </section>
       </main>
     </div>
+    
+    <!-- Custom Modal Dialog -->
+    <div id="custom-confirm-modal" class="modal-overlay" style="display: none;">
+      <div class="modal-card">
+        <h4 class="modal-title" id="confirm-title">Konfirmasi</h4>
+        <p class="modal-message" id="confirm-message">Apakah Anda yakin?</p>
+        <div class="modal-actions">
+          <button id="btn-confirm-cancel" class="action-btn">Batal</button>
+          <button id="btn-confirm-ok" class="primary-submit-btn" style="margin-top: 0; padding: 6px 16px;">Ya, Lanjutkan</button>
+        </div>
+      </div>
+    </div>
+
     <script src="popup.js"></script>
   </body>
 </html>

@@ -108,10 +108,13 @@ function renderSavedProfiles(accounts, activeAccount) {
     actions.className = 'item-actions';
     
     const connectBtn = document.createElement('button');
-    connectBtn.className = `connect-action-btn ${isCurrent ? 'active' : ''}`;
-    connectBtn.textContent = isCurrent ? 'Aktif' : 'Sambungkan';
-    connectBtn.disabled = isCurrent;
-    if (!isCurrent) {
+    if (isCurrent) {
+      connectBtn.className = 'disconnect-action-btn';
+      connectBtn.textContent = 'Putuskan';
+      connectBtn.addEventListener('click', disconnectAccountSession);
+    } else {
+      connectBtn.className = 'connect-action-btn';
+      connectBtn.textContent = 'Sambungkan';
       connectBtn.addEventListener('click', () => connectAccount(name));
     }
     
@@ -137,7 +140,7 @@ function renderActiveProfile(activeAccount, activeUser) {
   if (activeAccount && activeUser) {
     let avatarHtml = `<div class="profile-avatar-placeholder"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M230.92,212c-15.23-26.33-38.7-45.21-66.09-54.16a72,72,0,1,0-73.66,0C63.78,166.78,40.31,185.66,25.08,212a8,8,0,1,0,13.85,8c18.84-32.56,52.14-52,89.07-52s70.23,19.44,89.07,52a8,8,0,1,0,13.85-8ZM72,96a56,56,0,1,1,56,56A56.06,56.06,0,0,1,72,96Z"/></svg></div>`;
     if (activeUser.avatar) {
-      const avatarUrl = `https://cdn.discordapp.com/avatars/${activeUser.id}/${activeUser.avatar}.png?size=80`;
+      const avatarUrl = `https://cdn.discordapp.com/avatars/${activeUser.id}/${activeUser.avatar}.png?size=256`;
       avatarHtml = `<div class="profile-avatar-placeholder"><img src="${avatarUrl}" class="profile-avatar" onerror="this.src='https://cdn.discordapp.com/embed/avatars/0.png';"></div>`;
     }
     
@@ -145,7 +148,7 @@ function renderActiveProfile(activeAccount, activeUser) {
       ${avatarHtml}
       <div class="profile-text">
         <span class="profile-name">${activeUser.globalName || activeUser.username}</span>
-        <span class="profile-status">Tersambung (Profil: ${activeAccount})</span>
+        <span class="profile-status">Profil: ${activeAccount}</span>
       </div>
     `;
     disconnectBtn.style.display = 'block';
@@ -235,7 +238,10 @@ function updateLyricsUI(activeLyric, lyricsState) {
   const badge = document.getElementById('lyrics-sync-type');
   const preview = document.getElementById('discord-status-preview');
 
-  const emoji = document.getElementById('setting-emoji').value || '🎵';
+  let emoji = document.getElementById('setting-emoji').value || '🎵';
+  if (emoji === 'custom') {
+    emoji = document.getElementById('setting-emoji-custom').value.trim() || '🎵';
+  }
   const showArtist = document.getElementById('setting-show-artist').checked;
   const songArtist = document.getElementById('track-artist').textContent;
   const songTitle = document.getElementById('track-title').textContent;
@@ -310,7 +316,20 @@ async function loadState() {
     document.getElementById('setting-show-artist').checked = settings.showArtist;
     document.getElementById('setting-session-reset').checked = settings.resetSessionOnClose !== false;
     document.getElementById('setting-romaji-toggle').checked = settings.romajiTranslation !== false;
-    document.getElementById('setting-emoji').value = settings.emoji;
+    // Load emoji settings
+    const currentEmoji = settings.emoji;
+    const select = document.getElementById('setting-emoji');
+    const customInput = document.getElementById('setting-emoji-custom');
+    const predefinedOptions = ['🎵', '🎶', '🎤', '🎧', '💜', '✨'];
+    if (predefinedOptions.includes(currentEmoji)) {
+      select.value = currentEmoji;
+      customInput.style.display = 'none';
+      customInput.value = '';
+    } else {
+      select.value = 'custom';
+      customInput.style.display = 'block';
+      customInput.value = currentEmoji || '';
+    }
     
     // Load media sources checkboxes
     document.getElementById('setting-source-spotify').checked = settings.sourceSpotify;
@@ -344,9 +363,43 @@ async function connectAccount(name) {
   });
 }
 
+// Custom Confirmation Dialog Function
+function showCustomConfirm(title, message) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById('custom-confirm-modal');
+    const titleEl = document.getElementById('confirm-title');
+    const messageEl = document.getElementById('confirm-message');
+    const btnCancel = document.getElementById('btn-confirm-cancel');
+    const btnOk = document.getElementById('btn-confirm-ok');
+
+    titleEl.textContent = title;
+    messageEl.textContent = message;
+    modal.style.display = 'flex';
+
+    function cleanUp(result) {
+      modal.style.display = 'none';
+      btnCancel.removeEventListener('click', onCancel);
+      btnOk.removeEventListener('click', onOk);
+      resolve(result);
+    }
+
+    function onCancel() {
+      cleanUp(false);
+    }
+
+    function onOk() {
+      cleanUp(true);
+    }
+
+    btnCancel.addEventListener('click', onCancel);
+    btnOk.addEventListener('click', onOk);
+  });
+}
+
 // Delete Profile Account
 async function deleteAccount(name) {
-  if (confirm(`Apakah Anda yakin ingin menghapus profil "${name}"?`)) {
+  const confirmed = await showCustomConfirm('Hapus Profil', `Apakah Anda yakin ingin menghapus profil "${name}"?`);
+  if (confirmed) {
     chrome.runtime.sendMessage({ type: 'DELETE_ACCOUNT', name }, (response) => {
       if (response && response.success) {
         loadState();
@@ -380,16 +433,20 @@ document.getElementById('form-add-account').addEventListener('submit', (e) => {
   });
 });
 
-// Disconnect active session
-document.getElementById('btn-disconnect').addEventListener('click', () => {
-  if (confirm('Apakah Anda yakin ingin memutuskan koneksi status Discord?')) {
+// Disconnect session helper
+async function disconnectAccountSession() {
+  const confirmed = await showCustomConfirm('Putuskan Koneksi', 'Apakah Anda yakin ingin memutuskan koneksi status Discord?');
+  if (confirmed) {
     chrome.runtime.sendMessage({ type: 'DISCONNECT' }, (response) => {
       if (response && response.success) {
         loadState();
       }
     });
   }
-});
+}
+
+// Disconnect active session
+document.getElementById('btn-disconnect').addEventListener('click', disconnectAccountSession);
 
 // Toggle Sync from Dashboard button
 document.getElementById('btn-toggle-sync-active').addEventListener('click', () => {
@@ -420,7 +477,10 @@ function saveSettings() {
   const showArtist = document.getElementById('setting-show-artist').checked;
   const resetSessionOnClose = document.getElementById('setting-session-reset').checked;
   const romajiTranslation = document.getElementById('setting-romaji-toggle').checked;
-  const emoji = document.getElementById('setting-emoji').value;
+  let emoji = document.getElementById('setting-emoji').value;
+  if (emoji === 'custom') {
+    emoji = document.getElementById('setting-emoji-custom').value.trim() || '🎵';
+  }
   const sourceSpotify = document.getElementById('setting-source-spotify').checked;
   const sourceYoutubeMusic = document.getElementById('setting-source-ytmusic').checked;
   const sourceYoutube = document.getElementById('setting-source-youtube').checked;
@@ -455,7 +515,18 @@ document.getElementById('setting-interval').addEventListener('change', saveSetti
 document.getElementById('setting-show-artist').addEventListener('change', saveSettings);
 document.getElementById('setting-session-reset').addEventListener('change', saveSettings);
 document.getElementById('setting-romaji-toggle').addEventListener('change', saveSettings);
-document.getElementById('setting-emoji').addEventListener('change', saveSettings);
+document.getElementById('setting-emoji').addEventListener('change', (e) => {
+  const customInput = document.getElementById('setting-emoji-custom');
+  if (e.target.value === 'custom') {
+    customInput.style.display = 'block';
+    customInput.focus();
+  } else {
+    customInput.style.display = 'none';
+    saveSettings();
+  }
+});
+document.getElementById('setting-emoji-custom').addEventListener('change', saveSettings);
+document.getElementById('setting-emoji-custom').addEventListener('blur', saveSettings);
 document.getElementById('setting-source-spotify').addEventListener('change', saveSettings);
 document.getElementById('setting-source-ytmusic').addEventListener('change', saveSettings);
 document.getElementById('setting-source-youtube').addEventListener('change', saveSettings);

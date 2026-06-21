@@ -13,8 +13,8 @@
   --accent-green-glow: rgba(16, 185, 129, 0.2);
   --accent-yellow: #f59e0b;
   --accent-red: #ef4444;
-  --font-title: 'Space Grotesk', sans-serif;
-  --font-body: 'Plus Jakarta Sans', sans-serif;
+  --font-title: "Space Grotesk", sans-serif;
+  --font-body: "Plus Jakarta Sans", sans-serif;
 }
 
 * {
@@ -106,7 +106,9 @@ body::-webkit-scrollbar-thumb:hover {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  transition: background-color 0.3s, box-shadow 0.3s;
+  transition:
+    background-color 0.3s,
+    box-shadow 0.3s;
 }
 
 .indicator-dot.online {
@@ -185,12 +187,22 @@ body::-webkit-scrollbar-thumb:hover {
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* Cards Design System (Glassmorphism) */
-.now-playing-card, .lyrics-card, .log-card, .account-card, .settings-card {
+.now-playing-card,
+.lyrics-card,
+.log-card,
+.account-card,
+.settings-card {
   background: var(--card-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -210,13 +222,17 @@ body::-webkit-scrollbar-thumb:hover {
 }
 
 .now-playing-card::before {
-  content: '';
+  content: "";
   position: absolute;
   top: -50%;
   left: -50%;
   width: 200%;
   height: 200%;
-  background: radial-gradient(circle, rgba(139, 92, 246, 0.08) 0%, transparent 60%);
+  background: radial-gradient(
+    circle,
+    rgba(139, 92, 246, 0.08) 0%,
+    transparent 60%
+  );
   pointer-events: none;
 }
 
@@ -228,7 +244,15 @@ body::-webkit-scrollbar-thumb:hover {
   width: 54px;
   height: 54px;
   border-radius: 50%;
-  background: radial-gradient(circle, #3d316e 15%, #080612 16%, #181435 25%, #080612 40%, #1e173b 55%, #0a0814 100%);
+  background: radial-gradient(
+    circle,
+    #3d316e 15%,
+    #080612 16%,
+    #181435 25%,
+    #080612 40%,
+    #1e173b 55%,
+    #0a0814 100%
+  );
   position: relative;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
   animation: spin 5s linear infinite;
@@ -241,11 +265,20 @@ body::-webkit-scrollbar-thumb:hover {
 }
 
 .vinyl-record::after {
-  content: '';
+  content: "";
   position: absolute;
-  top: 0; left: 0; right: 0; bottom: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   border-radius: 50%;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.12) 100%);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgba(255, 255, 255, 0) 45%,
+    rgba(255, 255, 255, 0) 55%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
 }
 
 .vinyl-center {
@@ -356,8 +389,12 @@ body::-webkit-scrollbar-thumb:hover {
 }
 
 @keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* 2. LYRICS CARD */
@@ -407,8 +444,20 @@ body::-webkit-scrollbar-thumb:hover {
   justify-content: center;
   height: 100%;
   padding: 0 10px;
-  mask-image: linear-gradient(to bottom, transparent 0%, white 30%, white 70%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, white 30%, white 70%, transparent 100%);
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    white 30%,
+    white 70%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    white 30%,
+    white 70%,
+    transparent 100%
+  );
 }
 
 .lyric-line {
@@ -426,7 +475,11 @@ body::-webkit-scrollbar-thumb:hover {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
-  background: linear-gradient(90deg, rgba(139, 92, 246, 0.15) 0%, rgba(139, 92, 246, 0.03) 100%);
+  background: linear-gradient(
+    90deg,
+    rgba(139, 92, 246, 0.15) 0%,
+    rgba(139, 92, 246, 0.03) 100%
+  );
   border-left: 3px solid var(--primary-purple);
   border-right: 3px solid transparent;
   padding: 6px 8px;
@@ -436,8 +489,13 @@ body::-webkit-scrollbar-thumb:hover {
 }
 
 @keyframes activePulse {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.02); }
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.02);
+  }
 }
 
 .sync-discord-status {
@@ -507,11 +565,21 @@ body::-webkit-scrollbar-thumb:hover {
   flex-shrink: 0;
 }
 
-.log-item.success { color: #34d399; }
-.log-item.queued { color: #fbbf24; }
-.log-item.skipped { color: #a78bfa; }
-.log-item.error { color: #f87171; }
-.log-item.info { color: #9ca3af; }
+.log-item.success {
+  color: #34d399;
+}
+.log-item.queued {
+  color: #fbbf24;
+}
+.log-item.skipped {
+  color: #a78bfa;
+}
+.log-item.error {
+  color: #f87171;
+}
+.log-item.info {
+  color: #9ca3af;
+}
 
 /* TAB 2: ACCOUNTS SECTION */
 .pane-section-title {
@@ -526,10 +594,13 @@ body::-webkit-scrollbar-thumb:hover {
 
 .active-profile-info {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  text-align: center;
+  gap: 14px;
   background: rgba(255, 255, 255, 0.02);
-  padding: 10px;
+  padding: 20px 16px;
   border-radius: 8px;
 }
 
@@ -820,9 +891,12 @@ body::-webkit-scrollbar-thumb:hover {
 .switch-slider {
   position: absolute;
   cursor: pointer;
-  top: 0; left: 0; right: 0; bottom: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   background-color: rgba(255, 255, 255, 0.15);
-  transition: .3s;
+  transition: 0.3s;
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.05);
 }
@@ -835,9 +909,9 @@ body::-webkit-scrollbar-thumb:hover {
   left: 2px;
   bottom: 2px;
   background-color: white;
-  transition: .3s;
+  transition: 0.3s;
   border-radius: 50%;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
 input:checked + .switch-slider {
@@ -944,4 +1018,95 @@ input:checked + .switch-slider:before {
   width: 1em;
   height: 1em;
   vertical-align: middle;
+}
+
+/* Active profile details avatar enlarge */
+.active-profile-info .profile-avatar-placeholder {
+  width: 200px;
+  height: 200px;
+  font-size: 36px;
+}
+
+.active-profile-info .profile-avatar-placeholder svg {
+  width: 40px;
+  height: 40px;
+}
+
+/* Disconnect action button for active item in list */
+.disconnect-action-btn {
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #f87171;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.disconnect-action-btn:hover {
+  background: rgba(239, 68, 68, 0.3);
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+/* Custom Confirmation Modal */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(7, 5, 18, 0.85);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  animation: fadeIn 0.2s ease;
+}
+
+.modal-card {
+  background: radial-gradient(circle at top left, #181435 0%, #0c0920 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  width: 85%;
+  max-width: 340px;
+  padding: 24px 20px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  animation: slideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  text-align: center;
+}
+
+.modal-title {
+  font-family: var(--font-title);
+  font-size: 15px;
+  font-weight: 700;
+  margin-bottom: 10px;
+  color: var(--text-primary);
+}
+
+.modal-message {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin-bottom: 20px;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
