@@ -499,12 +499,14 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
 .pin-lyrics-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
   font-family: var(--font-sans);
-  font-size: 10px;
+  font-size: 16px;
   font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 999px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
   background: var(--bg-surface-raised);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
