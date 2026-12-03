@@ -87,7 +87,8 @@ body {
    trackpad; inner boxes (log, code snippet) keep their own scrollbars. */
 html::-webkit-scrollbar,
 body::-webkit-scrollbar,
-.content-pane::-webkit-scrollbar {
+.content-pane::-webkit-scrollbar,
+.lyrics-scroll-container::-webkit-scrollbar {
   display: none;
 }
 
@@ -548,6 +549,14 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
   border-color: var(--status-online-border);
 }
 
+/* Lyrics card: a flex column so the lines area can shrink and scroll inside
+   the card when the card hits its max-height (see capLyricsCardHeight in
+   popup.js) — the Discord pill stays pinned at the card's bottom. */
+.lyrics-card {
+  display: flex;
+  flex-direction: column;
+}
+
 .lyrics-scroll-container {
   min-height: 108px;
   height: auto;
@@ -556,6 +565,9 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
   background: var(--bg-surface-recessed);
   border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
+  flex: 1 1 auto;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 
 .lyrics-view {

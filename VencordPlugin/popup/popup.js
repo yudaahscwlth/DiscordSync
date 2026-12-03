@@ -398,6 +398,7 @@ function updateNowPlaying(song) {
     updatePinButtonState();
   }
   updateProgress(song);
+  capLyricsCardHeight();
 }
 
 // Update Pin Lyrics Button label and active state
@@ -445,6 +446,32 @@ function updateSyncButtonState() {
   }
 }
 
+// Cap the lyrics card so its bottom never passes the pane's bottom margin
+// (16px). Measured live — the now-playing card's height varies with the song
+// title — so the cap stays correct whatever is above it. Skipped while the
+// dashboard is hidden (zero rects would compute a wrong cap). The 190px
+// floor is the card's own minimum: 108px lines area + pill + padding.
+function capLyricsCardHeight() {
+  const card = document.querySelector('.lyrics-card');
+  const pane = document.getElementById('tab-dashboard');
+  if (!card || !pane) return;
+  const paneRect = pane.getBoundingClientRect();
+  if (paneRect.height === 0) return;
+  const bottomMargin = 16;
+  const max = Math.floor(paneRect.bottom - card.getBoundingClientRect().top - bottomMargin);
+  card.style.maxHeight = Math.max(190, max) + 'px';
+}
+
+// When the lyrics card is capped and the lines scroll inside it, keep the
+// active line visible (scrolls the inner container only, never the pane).
+function keepActiveLyricVisible() {
+  const container = document.querySelector('.lyrics-scroll-container');
+  const activeBox = document.getElementById('lyric-active-box');
+  if (!container || !activeBox) return;
+  if (container.scrollHeight <= container.clientHeight) return;
+  container.scrollTop = Math.max(0, activeBox.offsetTop - 8);
+}
+
 // Dynamic Island-style resize animation for the lyrics card.
 //
 // When the lyric lines change, the card's height can jump (1-line vs 2-line
@@ -459,6 +486,7 @@ function animateLyricsCardHeight(mutate) {
   const card = document.querySelector('.lyrics-card');
   if (!card) { mutate(); return; }
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { mutate(); return; }
+  capLyricsCardHeight();
   const startHeight = card.offsetHeight;
   mutate();
   const endHeight = card.offsetHeight;
@@ -586,6 +614,7 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
       if (transEl) transEl.textContent = activeTrans;
       prevEl.textContent = index > 0 ? lyricsState.allLines[index - 1] : '...';
       nextEl.textContent = index < total - 1 ? lyricsState.allLines[index + 1] : '...';
+      keepActiveLyricVisible();
       
       if (!currentSyncEnabled) {
         preview.textContent = 'Sinkronisasi dijeda';
@@ -612,6 +641,7 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
       }
       nextEl.textContent = lyricsState.allLines[1] || '...';
       preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}${lyricsState.allLines[0]}`;
+      keepActiveLyricVisible();
     } else {
       prevEl.textContent = '...';
       currentEl.textContent = 'Mempersiapkan sinkronisasi...';
