@@ -578,12 +578,12 @@ function updateLyricsUI(activeLyric, lyricsState) {
       preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}Menyinkronkan...`;
     }
   } else {
-    badge.textContent = hasSong ? (currentSyncEnabled ? 'Memuat...' : 'Dijeda') : 'Tidak Ada';
+    badge.textContent = hasSong ? 'Memuat...' : 'Tidak Ada';
     badge.className = 'badge';
     
     prevEl.textContent = '...';
     currentEl.textContent = hasSong
-      ? (currentSyncEnabled ? 'Mempersiapkan lirik lagu...' : 'Sinkronisasi lirik sedang dijeda')
+      ? 'Mempersiapkan lirik lagu...'
       : 'Lirik akan muncul di sini saat lagu diputar';
     nextEl.textContent = '...';
     
@@ -866,10 +866,16 @@ document.getElementById('setting-source-ytmusic').addEventListener('change', sav
 document.getElementById('setting-source-youtube').addEventListener('change', saveSettings);
 
 // Pin / Unpin Always-on-Top Floating Lyrics Box
-// Broken cover URL (deleted art, hotlink block) -> fall back to the vinyl disc.
+// Broken cover URL -> first retry the smaller YouTube thumbnail
+// (maxresdefault 404s on some videos), then fall back to the vinyl disc.
 const coverImgEl = document.getElementById('track-cover');
 if (coverImgEl) {
   coverImgEl.addEventListener('error', () => {
+    const src = coverImgEl.getAttribute('src') || '';
+    if (src.includes('maxresdefault')) {
+      coverImgEl.src = src.replace('maxresdefault', 'hqdefault');
+      return;
+    }
     document.getElementById('cover-container')?.classList.remove('has-cover');
   });
 }

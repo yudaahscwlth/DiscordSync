@@ -97,7 +97,17 @@ async function fetchJsonTimeout(url, ms = 5000) {
     clearTimeout(timer);
   }
 }
-async function fetchCoverFromApis(title, artist) {
+async function fetchCoverFromApis(title, artist, url) {
+  // 0) YouTube / YT Music: the video thumbnail is the cover art for most
+  // music videos, and the video id is right there in the page URL — no API
+  // call needed, and it works even when the page gives us no artwork at all.
+  try {
+    const u = new URL(url || "");
+    if (u.hostname.includes("youtube.com")) {
+      const id = u.searchParams.get("v");
+      if (id) return `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`;
+    }
+  } catch (_) {}
   const query = encodeURIComponent([title, artist].filter(Boolean).join(" "));
   const nt = normCoverText(title);
   const na = normCoverText(artist);
@@ -150,7 +160,7 @@ async function fetchCoverFromApis(title, artist) {
 async function fillCoverFromApis(state) {
   if (!state || state.cover || !state.title) return;
   const key = songKey(state);
-  const cover = await fetchCoverFromApis(state.title, state.artist || "");
+  const cover = await fetchCoverFromApis(state.title, state.artist || "", state.url);
   if (!cover) return;
   const data = await chrome.storage.local.get(["currentSong"]);
   if (!data.currentSong || songKey(data.currentSong) !== key) return; // song already changed
@@ -370,6 +380,9 @@ syncer.on("lineChanged", async (event) => {
     .catch(() => {});
 
   if (statusClient.hasToken()) {
+    // Paused: the lyric still updates in the popup, but nothing goes to Discord.
+    const { syncEnabled } = await chrome.storage.local.get(["syncEnabled"]);
+    if (syncEnabled === false) return;
     if (event.isIntro) {
       // Song is in intro / rhythm section before first lyric:
       // Clear Discord status immediately so old song lyrics don't linger
@@ -419,15 +432,10 @@ async function triggerSongSync(song) {
     // Stop syncer for previous song
     syncer.stop();
 
-    const data = await chrome.storage.local.get(["syncEnabled", "settings"]);
-    if (data.syncEnabled === false || isStale()) {
-      await chrome.storage.local.remove(["lyricsState", "activeLyric"]);
-      chrome.runtime
-        .sendMessage({ type: "LYRICS_LOADED", lyricsState: null })
-        .catch(() => {});
-      chrome.runtime
-        .sendMessage({ type: "LYRIC_CHANGED", activeLyric: null })
-        .catch(() => {});
+    const data = await chrome.storage.local.get(["settings"]);
+    // Pausing sync only stops Discord status — lyrics keep loading & showing.
+    // (The old code deleted lyricsState here, which blanked the popup.)
+    if (isStale()) {
       return;
     }
 
@@ -671,6 +679,7 @@ async function ensureLyricsAndSync(state) {
     "lyricsState",
     "activeLyric",
     "settings",
+    "syncEnabled",
   ]);
   const l = stored.lyricsState;
 
@@ -736,7 +745,7 @@ async function ensureLyricsAndSync(state) {
 
   // Song is actively playing
   if (l.instrumental) {
-    if (statusClient.hasToken()) {
+    if (statusClient.hasToken() && stored.syncEnabled !== false) {
       const settings = { ...DEFAULT_SETTINGS, ...(stored.settings || {}) };
       await statusClient.updateStatus("Instrumental", settings.emoji);
     }
@@ -846,10 +855,8 @@ async function processPlayerState(state) {
     })
     .catch(() => {});
 
-  // Respect global sync toggle before fetching/syncing lyrics
-  if (data.syncEnabled === false) return;
-
-  // Note: We NEVER gate on activeToken here — lyrics are fetched & displayed even without Discord.
+  // The sync toggle gates Discord status only — lyrics are fetched & displayed
+  // even while paused. (We NEVER gate on activeToken here either.)
   if (songChanged) {
     triggerSongSync(state).catch((err) =>
       console.error("[Background] triggerSongSync failed:", err),
@@ -1098,10 +1105,9 @@ async function handleMessage(message, sender) {
           );
         }
       } else {
+        // Pausing only stops Discord status — the lyric ticker and the popup
+        // keep running, so the lyrics stay visible and keep advancing.
         await addLog("info", "Sinkronisasi lirik dijeda.");
-        syncGeneration++;
-        inFlightSongKey = null;
-        syncer.stop();
         if (statusClient.hasToken()) {
           await statusClient.clearStatus();
         }

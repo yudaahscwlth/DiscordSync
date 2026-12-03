@@ -478,6 +478,12 @@
         if (sorted[0] && sorted[0].src) return sorted[0].src;
       }
     } catch (_) {}
+    // The video element's poster is the video thumbnail — reliable on YouTube
+    // / YT Music even when Media Session and the player-bar img both miss.
+    try {
+      const media = getMediaElement();
+      if (media && media.poster && !media.poster.startsWith('data:')) return media.poster;
+    } catch (_) {}
     const host = window.location.hostname;
     if (host.includes('open.spotify.com')) {
       return queryImgSrc(
@@ -778,9 +784,6 @@
 
     if (!title) {
       return { prev: '', active: 'Putar lagu untuk menampilkan lirik', trans: '', next: '', muted: true, paused: false };
-    }
-    if (!cachedSyncEnabled) {
-      return { prev: '', active: 'Sinkronisasi lirik dijeda', trans: '', next: '', muted: true, paused };
     }
     if (!stateMatchesSong || cachedLyricsState.loading) {
       return { prev: '', active: 'Mencari lirik...', trans: '', next: '', muted: true, paused };
