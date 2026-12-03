@@ -73,12 +73,20 @@ body {
   background-attachment: fixed;
   color: var(--text-primary);
   width: 420px;
-  height: 590px;
-  overflow: hidden;
+  max-height: 590px;
+  overflow-y: auto;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   scrollbar-color: rgba(20, 20, 20, 0.3) transparent;
+}
+
+/* The popup's own scrollbar slider is hidden — the floating slider looked
+   broken inside the popup. Content still scrolls with the mouse wheel /
+   trackpad; inner boxes (log, code snippet) keep their own scrollbars. */
+body::-webkit-scrollbar,
+.content-pane::-webkit-scrollbar {
+  display: none;
 }
 
 /* Custom Scrollbar */
@@ -110,9 +118,7 @@ body {
 .app-container {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  box-sizing: border-box;
+  min-height: 580px;
   padding: 16px;
 }
 
@@ -272,9 +278,6 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
 /* ================= CONTENT PANES & CARDS ================= */
 .app-content {
   flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
   position: relative;
 }
 
@@ -287,9 +290,6 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
 
 .content-pane.active {
   display: flex;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
 }
 
 @keyframes fadeIn {
