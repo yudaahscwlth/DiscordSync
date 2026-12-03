@@ -234,8 +234,31 @@ function renderSavedProfiles(accounts, activeAccount) {
   });
 }
 
+// Dashboard status-pill avatar: the real Discord avatar when connected,
+// initials from the account name when the user has no avatar, a note when logged out.
+// (The old hardcoded "RY" was just Askelad's initials as a placeholder.)
+function renderDiscordAvatar(activeUser) {
+  const el = document.getElementById('disc-avatar');
+  if (!el) return;
+  if (activeUser && activeUser.avatar) {
+    el.innerHTML = '';
+    const img = document.createElement('img');
+    img.src = `https://cdn.discordapp.com/avatars/${activeUser.id}/${activeUser.avatar}.png?size=128`;
+    img.alt = '';
+    img.addEventListener('error', () => { el.textContent = '\u266a'; }, { once: true });
+    el.appendChild(img);
+  } else if (activeUser) {
+    const name = activeUser.globalName || activeUser.username || '';
+    const initials = name.replace(/[^A-Za-z0-9 ]/g, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '\u266a';
+    el.textContent = initials;
+  } else {
+    el.textContent = '\u266a';
+  }
+}
+
 // Render Active Profile Display
 function renderActiveProfile(activeAccount, activeUser) {
+  renderDiscordAvatar(activeUser);
   const details = document.getElementById('active-profile-details');
   const avatarPlaceholder = details.querySelector('.profile-avatar-placeholder');
   const nameEl = details.querySelector('.profile-name');

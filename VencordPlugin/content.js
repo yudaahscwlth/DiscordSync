@@ -456,6 +456,12 @@
     return '';
   }
 
+  // YT Music serves tiny 60px thumbs (…=w60-h60-l90-rj); ask for a bigger one.
+  function upscaleThumb(src) {
+    if (typeof src !== 'string') return src;
+    return src.replace(/=w\d+-h\d+(-l\d+-rj)?/, '=w540-h540-l90-rj');
+  }
+
   // Album cover, in priority order:
   // 1) Media Session artwork (the player's own art — Spotify, YT Music, YouTube)
   // 2) The player bar's cover <img> per site
@@ -481,12 +487,15 @@
       );
     }
     if (host.includes('music.youtube.com')) {
-      return queryImgSrc(
+      const dom = queryImgSrc(
+        'ytmusic-player-bar yt-img-shadow#thumbnail img',
         'ytmusic-player-bar #thumbnail img',
         'ytmusic-player-bar img[src*="googleusercontent.com"]',
         '#song-image img',
         'ytmusic-player-bar img'
       );
+      if (dom) return upscaleThumb(dom);
+      // No DOM art — fall through to the ?v= video thumbnail below.
     }
     try {
       const id = new URLSearchParams(window.location.search).get('v');
@@ -1189,6 +1198,8 @@
 
     const timing = scrapePlaybackTiming(media);
     if (timing.isAd) return;
+
+    const cover = scrapeCover();
 
     const paused = timing.paused;
     let position = timing.position;

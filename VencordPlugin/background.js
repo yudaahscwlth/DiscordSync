@@ -70,6 +70,11 @@ function songKey(song) {
   return song && song.title ? `${song.title}\u0000${song.artist || ""}` : "";
 }
 
+// Last songKey a cover lookup was attempted for — the lookup must run at most
+// once per song, but also for a song that was already playing across a reload
+// (songChanged never fires for it, so its cover would stay missing forever).
+let lastCoverLookupKey = "";
+
 // Album cover fallback: iTunes Search API, then Deezer — both free, no key.
 // Only used when the player page itself gives no artwork (state.cover empty).
 function normCoverText(s) {
@@ -198,6 +203,7 @@ async function clearSongSession({
   clearDiscord = true,
   removeSong = true,
 } = {}) {
+  lastCoverLookupKey = "";
   syncGeneration++;
   inFlightSongKey = null;
   syncer.stop();
@@ -821,6 +827,15 @@ async function processPlayerState(state) {
   // Always update current song state in storage so Now Playing & Resume Sync stay responsive
   await chrome.storage.local.set({ currentSong: state });
 
+  // Album cover: DOM art first (state.cover); otherwise look it up by title/artist.
+  // Guarded per song, and NOT gated on songChanged — a song already playing
+  // across an extension reload never triggers songChanged, so without this its
+  // cover would stay missing forever.
+  if (!state.cover && songKey(state) !== lastCoverLookupKey) {
+    lastCoverLookupKey = songKey(state);
+    fillCoverFromApis(state).catch(() => {});
+  }
+
   const songChanged = songKey(prevSong) !== songKey(state);
 
   chrome.runtime
@@ -839,8 +854,6 @@ async function processPlayerState(state) {
     triggerSongSync(state).catch((err) =>
       console.error("[Background] triggerSongSync failed:", err),
     );
-    // Album cover: DOM art first (state.cover); otherwise look it up by title/artist.
-    if (!state.cover) fillCoverFromApis(state).catch(() => {});
   } else {
     if (prevSong && prevSong.paused !== state.paused) {
       if (state.paused) {
@@ -875,6 +888,17 @@ async function handleMessage(message, sender) {
         "logs",
         "settings",
       ]);
+
+      // Self-heal the cover too: if the popup opens on a song that has no cover
+      // (e.g. it started before the cover code existed), look it up now.
+      if (
+        data.currentSong &&
+        !data.currentSong.cover &&
+        songKey(data.currentSong) !== lastCoverLookupKey
+      ) {
+        lastCoverLookupKey = songKey(data.currentSong);
+        fillCoverFromApis(data.currentSong).catch(() => {});
+      }
 
       // Self-heal if popup opens while a song is active, sync is enabled, and lyrics were never fetched or SW slept
       if (data.currentSong && data.syncEnabled !== false) {

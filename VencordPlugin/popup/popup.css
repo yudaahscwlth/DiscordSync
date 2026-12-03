@@ -244,6 +244,25 @@ body {
   font-size: 13px;
 }
 
+/* Tabs sit inside <main> now. On Dashboard they merge with the song card below
+   into a single card; on Akun/Pengaturan they stay a standalone pill bar. */
+main.app-content:has(#tab-dashboard.active) .app-tabs {
+  background: var(--bg-surface);
+  border-color: rgba(255, 255, 255, 0.9);
+  border-radius: 16px 16px 0 0;
+  border-bottom: none;
+  margin-bottom: 0;
+  padding: 10px 10px 8px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+}
+main.app-content:has(#tab-dashboard.active) .now-playing-card {
+  border-radius: 0 0 16px 16px;
+  border-top: none;
+  box-shadow: 0 12px 28px rgba(20, 20, 20, 0.12);
+}
+
 /* ================= CONTENT PANES & CARDS ================= */
 .app-content {
   flex: 1;
@@ -695,10 +714,11 @@ body {
 
 /* ================= TAB 2: ACCOUNTS SECTION ================= */
 .pane-section-title {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-muted);
   margin-bottom: 12px;
 }
 
@@ -707,14 +727,14 @@ body {
   align-items: center;
   gap: 12px;
   background: var(--bg-surface-recessed);
-  padding: 12px;
+  padding: 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
 }
 
 .profile-avatar-placeholder {
-  width: 44px;
-  height: 44px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
   background: var(--bg-surface-raised);
   border: 1px solid var(--border-strong);
@@ -739,7 +759,7 @@ body {
 }
 
 .profile-name {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
   display: block;
@@ -753,6 +773,29 @@ body {
   color: var(--text-muted);
   display: block;
   margin-top: 2px;
+}
+
+#btn-disconnect {
+  flex-shrink: 0;
+  background: transparent;
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+#btn-disconnect:hover {
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
+  color: var(--status-danger-text);
+}
+
+#acc-token {
+  font-family: var(--font-mono);
+  font-size: 11px;
 }
 
 /* Add Account Form */
@@ -889,7 +932,7 @@ body {
   align-items: center;
   justify-content: space-between;
   background: var(--bg-surface-recessed);
-  padding: 8px 10px;
+  padding: 10px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-default);
 }
@@ -1069,7 +1112,7 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px 0;
+  padding: 12px 0;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -1090,13 +1133,13 @@ body {
 }
 
 .setting-name {
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-primary);
 }
 
 .setting-sub {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-muted);
   line-height: 1.35;
 }
@@ -1347,6 +1390,16 @@ input:checked + .switch-slider::before {
   border: none;
   padding: 6px;
 }
+.about-info p:first-child strong {
+  display: inline-block;
+  background: #141414;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
 /* Discord status as a single pill */
 .sync-discord-status {
   display: flex;
@@ -1368,6 +1421,13 @@ input:checked + .switch-slider::before {
   justify-content: center;
   font-size: 14px;
   flex-shrink: 0;
+  overflow: hidden;
+}
+.disc-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 .status-preview {
   font-family: var(--font-sans);

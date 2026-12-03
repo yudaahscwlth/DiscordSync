@@ -59,6 +59,9 @@
                 </button>
       </header>
 
+
+      <!-- Content Sections -->
+      <main class="app-content">
       <!-- Navigation Tabs -->
       <nav class="app-tabs">
         <button class="tab-btn active" data-tab="tab-dashboard">
@@ -104,9 +107,6 @@
           Pengaturan
         </button>
       </nav>
-
-      <!-- Content Sections -->
-      <main class="app-content">
         <!-- TAB 1: DASHBOARD -->
         <section id="tab-dashboard" class="content-pane active">
           <!-- Now Playing Card -->
@@ -166,7 +166,7 @@
               </div>
             </div>
             <div class="sync-discord-status">
-              <span class="disc-avatar">RY</span>
+              <span class="disc-avatar" id="disc-avatar">♪</span>
               <div class="status-preview" id="discord-status-preview">Menunggu musik...</div>
             </div>
           </div>
@@ -367,7 +367,7 @@
                 >
               </div>
               <select class="setting-select" id="setting-interval">
-                <option value="0">0 detik ( risiko tinggi)</option>
+                <option value="0">0 detik (risiko tinggi)</option>
                 <option value="5000">5 detik (agresif)</option>
                 <option value="10000" selected>10 detik (rekomendasi)</option>
                 <option value="15000">15 detik (aman)</option>
