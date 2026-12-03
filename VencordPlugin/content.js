@@ -1273,40 +1273,92 @@ function clickFirst(...selectors) {
     return false;
   }
 
+  // Search open shadow roots (YT Music's player-bar buttons live inside
+  // shadow DOM, where plain querySelector cannot see them — that is why
+  // next/previous/pause silently did nothing).
+  function queryShadow(selector, root, depth) {
+    if (depth > 3) return null;
+    let hosts = [];
+    try { hosts = Array.from(root.querySelectorAll('*')); } catch (_) {}
+    for (const host of hosts) {
+      if (!host.shadowRoot) continue;
+      let el = null;
+      try { el = host.shadowRoot.querySelector(selector); } catch (_) {}
+      if (el) return el;
+      el = queryShadow(selector, host.shadowRoot, depth + 1);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  function clickDeep(...selectors) {
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el) { el.click(); return true; }
+    }
+    for (const sel of selectors) {
+      const simple = sel.trim().split(/\s+/).pop();
+      const el = queryShadow(simple, document, 0);
+      if (el) { el.click(); return true; }
+    }
+    return false;
+  }
+
+  // Last resort: the player's own keyboard shortcuts (Shift+N next,
+  // Shift+P previous, K play/pause). Never while the user is typing.
+  function sendPlayerKey(key, shift) {
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return false;
+    const target = document.body || document.documentElement;
+    if (!target || typeof target.dispatchEvent !== 'function') return false;
+    const init = { key, shiftKey: !!shift, bubbles: true, cancelable: true };
+    try { init.keyCode = key === 'k' ? 75 : (key === 'N' ? 78 : 80); } catch (_) {}
+    target.dispatchEvent(new KeyboardEvent('keydown', init));
+    target.dispatchEvent(new KeyboardEvent('keyup', init));
+    return true;
+  }
+
   // Real playback control for the site's own player.
-  // Play/pause toggles the media element directly (works on all three sites);
-  // next/previous click the site's own buttons, previous restarts the song past 3s.
+  // Per action: (1) the media element itself, (2) the site's own buttons
+  // (light DOM, then shadow DOM), (3) the player's keyboard shortcuts.
   function handleMediaControl(action) {
     const media = getMediaElement();
+    let done = false;
     if (action === 'toggle') {
       if (media) {
         if (media.paused || media.ended) media.play().catch(() => {});
         else media.pause();
+        done = true;
       } else {
-        clickFirst(
+        done = clickDeep(
           '[data-testid="control-button-playpause"]',
           'ytmusic-player-bar .play-pause-button',
+          '.play-pause-button',
           '.ytp-play-button'
-        );
+        ) || sendPlayerKey('k', false);
       }
     } else if (action === 'next') {
-      clickFirst(
+      done = clickDeep(
         '[data-testid="control-button-skip-forward"]',
         'ytmusic-player-bar .next-button',
+        '.next-button',
         '.ytp-next-button'
-      );
+      ) || sendPlayerKey('N', true);
     } else if (action === 'previous') {
       if (media && media.currentTime > 3) {
         media.currentTime = 0;
+        done = true;
       } else {
-        clickFirst(
+        done = clickDeep(
           '[data-testid="control-button-skip-back"]',
           'ytmusic-player-bar .previous-button',
+          '.previous-button',
           '.ytp-prev-button'
-        );
+        ) || sendPlayerKey('P', true);
       }
     }
     updateState(true);
+    return done;
   }
 
   function onMediaStateEvent() {
@@ -1341,8 +1393,8 @@ function clickFirst(...selectors) {
       if (!message || !message.type) return false;
 
       if (message.type === 'MEDIA_CONTROL') {
-        handleMediaControl(message.action);
-        sendResponse({ ok: true });
+        const performed = handleMediaControl(message.action);
+        sendResponse({ ok: true, performed });
         return false;
       }
 

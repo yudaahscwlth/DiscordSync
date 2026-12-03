@@ -335,9 +335,13 @@ function updateProgress(song) {
   remainingEl.textContent = '-' + fmtProgressTime(song.duration - pos);
 }
 
+// Transport icons as inline SVG so play/pause are optically centred and
+// symmetric (the ▶/⏸ text glyphs rendered at different sizes and offsets).
+const ICON_PLAY = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8.5 5.6v12.8c0 .9 1 1.45 1.78.97l9.5-6.4a1.1 1.1 0 0 0 0-1.9l-9.5-6.4c-.78-.48-1.78.07-1.78.97z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.3"/><rect x="14" y="5" width="4" height="14" rx="1.3"/></svg>';
+
 // Update Now Playing UI card
 function updateNowPlaying(song) {
-  const vinyl = document.getElementById('vinyl-record');
   const playPauseBtn = document.getElementById('btn-play-pause');
   const prevBtn = document.getElementById('btn-prev');
   const nextBtn = document.getElementById('btn-next');
@@ -352,7 +356,7 @@ function updateNowPlaying(song) {
   if (song && song.title) {
     title.textContent = song.title;
     artist.textContent = song.artist || 'Unknown Artist';
-    // Album cover: show the real art when we have it, vinyl otherwise.
+    // Album cover: show the real art when we have it, the glass-note tile otherwise.
     if (song.cover) {
       if (coverImg.getAttribute('src') !== song.cover) coverImg.src = song.cover;
       coverContainer.classList.add('has-cover');
@@ -362,19 +366,13 @@ function updateNowPlaying(song) {
     }
     source.textContent = `DIPUTAR DI: ${song.domain.replace('www.', '').toUpperCase()}`;
     
-    if (song.paused) {
-      vinyl.classList.remove('playing');
-      setIndicator('media', false);
-    } else {
-      vinyl.classList.add('playing');
-      setIndicator('media', true);
-    }
+    setIndicator('media', !song.paused);
     
     // Enable sync & pin controls whenever a track is detected
     toggleBtn.disabled = false;
     if (playPauseBtn) {
       playPauseBtn.disabled = false;
-      playPauseBtn.textContent = song.paused ? '\u25B6' : '\u23F8';
+      playPauseBtn.innerHTML = song.paused ? ICON_PLAY : ICON_PAUSE;
     }
     if (prevBtn) prevBtn.disabled = false;
     if (nextBtn) nextBtn.disabled = false;
@@ -387,12 +385,11 @@ function updateNowPlaying(song) {
     title.textContent = 'Tidak ada musik terdeteksi';
     artist.textContent = 'Putar lagu di Spotify Web, YT Music, atau YouTube';
     source.textContent = 'TIDAK ADA LAGU';
-    vinyl.classList.remove('playing');
     setIndicator('media', false);
     toggleBtn.disabled = true;
     if (playPauseBtn) {
       playPauseBtn.disabled = true;
-      playPauseBtn.textContent = '\u23F8';
+      playPauseBtn.innerHTML = ICON_PAUSE;
     }
     if (prevBtn) prevBtn.disabled = true;
     if (nextBtn) nextBtn.disabled = true;
@@ -867,7 +864,7 @@ document.getElementById('setting-source-youtube').addEventListener('change', sav
 
 // Pin / Unpin Always-on-Top Floating Lyrics Box
 // Broken cover URL -> first retry the smaller YouTube thumbnail
-// (maxresdefault 404s on some videos), then fall back to the vinyl disc.
+// (maxresdefault 404s on some videos), then fall back to the glass-note tile.
 const coverImgEl = document.getElementById('track-cover');
 if (coverImgEl) {
   coverImgEl.addEventListener('error', () => {

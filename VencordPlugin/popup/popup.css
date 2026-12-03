@@ -316,61 +316,28 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
   gap: 13px;
 }
 
-.vinyl-container {
+/* No-cover fallback (option B, chosen by Askelad): a glass tile with a
+   brick-red note — the iTunes artwork placeholder in this popup's glass
+   language. Shown whenever no cover art is available. */
+.cover-fallback {
+  width: 68px;
+  height: 68px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 8px 18px rgba(20, 20, 20, 0.18), inset 0 1px 0 rgba(255, 255, 255, 1);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
   flex-shrink: 0;
 }
-
-/* Matte Graphite Vinyl Disc */
-.vinyl-record {
-  width: 50px;
-  height: 50px;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    #27272a 0%,
-    #27272a 18%,
-    #111113 19%,
-    #1c1c20 32%,
-    #111113 46%,
-    #1f1f24 62%,
-    #0d0d0f 100%
-  );
-  position: relative;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
-  animation: spin 6s linear infinite;
-  animation-play-state: paused;
-  border: 1px solid var(--border-strong);
-}
-
-.vinyl-record.playing {
-  animation-play-state: running;
-}
-
-.vinyl-record::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.09) 0%,
-    rgba(255, 255, 255, 0) 44%,
-    rgba(255, 255, 255, 0) 56%,
-    rgba(255, 255, 255, 0.09) 100%
-  );
-}
-
-.vinyl-center {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 14px;
-  height: 14px;
-  background-color: #d4d4d8;
-  border-radius: 50%;
-  border: 3px solid #141414;
-  z-index: 2;
+.cover-fallback-note {
+  font-size: 30px;
+  line-height: 1;
+  color: #d93a2b;
+  font-weight: 700;
 }
 
 @keyframes spin {
@@ -1349,15 +1316,7 @@ input:checked + .switch-slider::before {
   align-items: center;
   gap: 13px;
 }
-/* Vinyl bigger, like the 68px cover in the v3 mockup (no cover URL exists in PLAYER_STATE) */
-.vinyl-record {
-  width: 68px;
-  height: 68px;
-}
-.vinyl-center {
-  width: 18px;
-  height: 18px;
-}
+
 /* Progress bar — SOLID brick red, single flat colour. No gradient, no purple. */
 .progress-track {
   height: 5px;
@@ -1450,7 +1409,7 @@ input:checked + .switch-slider::before {
   display: none;
 }
 
-/* Album cover (68px, like the v3 mockup) — vinyl shows when there is no cover. */
+/* Album cover (68px) — the glass-note tile shows when there is no cover. */
 .cover-container {
   flex-shrink: 0;
   width: 68px;
@@ -1468,7 +1427,7 @@ input:checked + .switch-slider::before {
 .cover-container.has-cover .track-cover {
   display: block;
 }
-.cover-container.has-cover .vinyl-record {
+.cover-container.has-cover .cover-fallback {
   display: none;
 }
 
@@ -1492,10 +1451,18 @@ input:checked + .switch-slider::before {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+.transport-btn svg {
+  display: block;
 }
 .transport-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.7);
+  box-shadow: 0 4px 14px rgba(20, 20, 20, 0.18);
+  transform: translateY(-1px);
+}
+.transport-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.97);
 }
 .transport-btn:disabled {
   opacity: 0.4;
@@ -1508,6 +1475,12 @@ input:checked + .switch-slider::before {
   color: #ffffff;
   font-size: 16px;
   box-shadow: 0 8px 18px rgba(20, 20, 20, 0.25);
+}
+.transport-btn.play-btn:hover:not(:disabled) {
+  /* The black play button stays black — the old hover rule turned it white. */
+  background: #2b2b2b;
+  box-shadow: 0 10px 22px rgba(20, 20, 20, 0.35);
+  transform: translateY(-1px);
 }
 .controls-row .sync-action {
   margin-left: auto;

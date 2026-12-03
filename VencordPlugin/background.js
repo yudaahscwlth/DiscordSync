@@ -974,11 +974,22 @@ async function handleMessage(message, sender) {
     case "MEDIA_CONTROL": {
       const data = await chrome.storage.local.get(["currentSong"]);
       if (data.currentSong && data.currentSong.tabId) {
-        chrome.tabs
-          .sendMessage(data.currentSong.tabId, { type: "MEDIA_CONTROL", action: message.action })
-          .catch(() => {
-            injectContentScriptsToOpenTabs().catch(() => {});
+        try {
+          await chrome.tabs.sendMessage(data.currentSong.tabId, {
+            type: "MEDIA_CONTROL",
+            action: message.action,
           });
+        } catch (_) {
+          // No content script in the tab (stale tab from before the transport
+          // feature) — inject it and retry once instead of dropping the click.
+          await injectContentScriptsToOpenTabs().catch(() => {});
+          chrome.tabs
+            .sendMessage(data.currentSong.tabId, {
+              type: "MEDIA_CONTROL",
+              action: message.action,
+            })
+            .catch(() => {});
+        }
       }
       return { success: true };
     }
