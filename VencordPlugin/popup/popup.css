@@ -1,47 +1,52 @@
 /* Lyric Sync — Modern Neutral Gray / Monochrome Design System */
 
 :root {
-  /* Architectural Neutral Gray Surfaces (Zero Purple) */
-  --bg-app: #0a0a0b;
-  --bg-surface: #121214;
-  --bg-surface-raised: #18181b;
-  --bg-surface-recessed: #0d0d0f;
-  --bg-hover: #222226;
+  /* Glassmorphism — warm paper, ink black, one brick-red accent (v4, no purple) */
+  --bg-app: transparent;
+  --bg-surface: rgba(255, 255, 255, 0.6);
+  --bg-surface-raised: rgba(255, 255, 255, 0.8);
+  --bg-surface-recessed: rgba(20, 20, 20, 0.05);
+  --bg-hover: rgba(20, 20, 20, 0.08);
 
   /* Hairline Borders */
-  --border-subtle: rgba(255, 255, 255, 0.05);
-  --border-default: #232327;
-  --border-strong: #323238;
-  --border-focus: #71717a;
+  --border-subtle: rgba(20, 20, 20, 0.08);
+  --border-default: rgba(20, 20, 20, 0.12);
+  --border-strong: rgba(20, 20, 20, 0.22);
+  --border-focus: #141414;
 
-  /* Neutral Typography Hierarchy */
-  --text-primary: #f4f4f5;
-  --text-secondary: #a1a1aa;
-  --text-muted: #71717a;
-  --text-inverse: #09090b;
+  /* Typography Hierarchy — ink on paper */
+  --text-primary: #141414;
+  --text-secondary: rgba(20, 20, 20, 0.65);
+  --text-muted: rgba(20, 20, 20, 0.5);
+  --text-inverse: #ffffff;
 
-  /* Monochrome Primary Accent */
-  --accent-solid: #f4f4f5;
-  --accent-solid-hover: #e4e4e7;
+  /* Primary Accent — ink black */
+  --accent-solid: #141414;
+  --accent-solid-hover: #000000;
 
-  /* Restrained Semantic Accents */
-  --status-online: #22c55e;
-  --status-online-bg: rgba(34, 197, 94, 0.1);
-  --status-online-border: rgba(34, 197, 94, 0.24);
-  --status-warning: #eab308;
-  --status-danger: #ef4444;
-  --status-danger-text: #f87171;
-  --status-danger-bg: rgba(239, 68, 68, 0.08);
-  --status-danger-border: rgba(239, 68, 68, 0.22);
+  /* Single colour accent — brick red */
+  --accent-red: #d93a2b;
+  --accent-red-bg: rgba(217, 58, 43, 0.08);
+  --accent-red-border: rgba(217, 58, 43, 0.28);
+
+  /* Restrained Semantic Accents (light-background values) */
+  --status-online: #1d9e4b;
+  --status-online-bg: rgba(29, 158, 75, 0.12);
+  --status-online-border: rgba(29, 158, 75, 0.3);
+  --status-warning: #a16207;
+  --status-danger: #b91c1c;
+  --status-danger-text: #b91c1c;
+  --status-danger-bg: rgba(185, 28, 28, 0.08);
+  --status-danger-border: rgba(185, 28, 28, 0.25);
 
   /* Typography */
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 
   /* Radii */
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
 }
 
 * {
@@ -50,9 +55,16 @@
   padding: 0;
 }
 
+html {
+  background: transparent;
+}
+
 body {
   font-family: var(--font-sans);
-  background-color: var(--bg-app);
+  /* Truly transparent — the browser page behind the popup is the backdrop.
+     Glass cards below stay frosted so the UI reads over any page. */
+  background-color: transparent;
+  background-image: none;
   color: var(--text-primary);
   width: 420px;
   max-height: 590px;
@@ -60,7 +72,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   scrollbar-width: thin;
-  scrollbar-color: #27272a transparent;
+  scrollbar-color: rgba(20, 20, 20, 0.3) transparent;
 }
 
 /* Custom Scrollbar */
@@ -74,12 +86,12 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #27272a;
+  background: rgba(20, 20, 20, 0.3);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
+  background: rgba(20, 20, 20, 0.45);
 }
 
 .ph-svg {
@@ -113,17 +125,21 @@ body {
 }
 
 .logo-icon {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 7px;
-  background: var(--bg-surface-raised);
-  border: 1px solid var(--border-strong);
-  color: var(--text-primary);
+  background: transparent;
+  border: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 15px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.logo-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .logo-text {
@@ -142,10 +158,10 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: var(--bg-surface);
+  background: rgba(255, 255, 255, 0.6);
   padding: 4px 9px;
   border-radius: 999px;
-  border: 1px solid var(--border-default);
+  border: 1px solid rgba(20, 20, 20, 0.1);
 }
 
 .indicator-dot {
@@ -177,11 +193,14 @@ body {
 .app-tabs {
   display: flex;
   gap: 3px;
-  background: var(--bg-surface);
+  background: rgba(255, 255, 255, 0.45);
   padding: 3px;
-  border-radius: var(--radius-md);
+  border-radius: 999px;
   margin-bottom: 14px;
-  border: 1px solid var(--border-default);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 .tab-btn {
@@ -194,7 +213,7 @@ body {
   font-weight: 500;
   padding: 7px 10px;
   cursor: pointer;
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -207,10 +226,10 @@ body {
 }
 
 .tab-btn.active {
-  color: var(--text-primary);
-  background: var(--bg-surface-raised);
-  border-color: var(--border-strong);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  color: #141414;
+  background: #ffffff;
+  border-color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 4px 12px rgba(20, 20, 20, 0.15);
   font-weight: 600;
 }
 
@@ -253,10 +272,12 @@ body {
 .account-card,
 .settings-card {
   background: var(--bg-surface);
-  border: 1px solid var(--border-default);
+  border: 1px solid rgba(255, 255, 255, 0.9);
   border-radius: var(--radius-lg);
   padding: 14px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 12px 28px rgba(20, 20, 20, 0.12);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
 }
 
 /* ================= 1. NOW PLAYING CARD ================= */
@@ -319,7 +340,7 @@ body {
   height: 14px;
   background-color: #d4d4d8;
   border-radius: 50%;
-  border: 3px solid #09090b;
+  border: 3px solid #141414;
   z-index: 2;
 }
 
@@ -340,8 +361,8 @@ body {
 .card-subtitle {
   display: block;
   font-size: 9.5px;
-  font-weight: 600;
-  color: var(--text-muted);
+  font-weight: 800;
+  color: var(--accent-red);
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
@@ -388,7 +409,7 @@ body {
 
 .action-btn:hover:not(:disabled) {
   background: var(--bg-hover);
-  border-color: #3f3f46;
+  border-color: rgba(20, 20, 20, 0.3);
 }
 
 .action-btn:disabled {
@@ -403,8 +424,8 @@ body {
 }
 
 .pause-btn:hover:not(:disabled) {
-  background: #242429;
-  border-color: #52525b;
+  background: rgba(20, 20, 20, 0.08);
+  border-color: rgba(20, 20, 20, 0.35);
 }
 
 .pause-btn.paused {
@@ -428,8 +449,8 @@ body {
 }
 
 .disconnect-btn:hover {
-  background: rgba(239, 68, 68, 0.16) !important;
-  border-color: rgba(239, 68, 68, 0.4) !important;
+  background: rgba(185, 28, 28, 0.12) !important;
+  border-color: rgba(185, 28, 28, 0.35) !important;
 }
 
 /* ================= 2. LYRICS CARD ================= */
@@ -502,7 +523,7 @@ body {
 
 .badge.synced {
   background: var(--status-online-bg);
-  color: #4ade80;
+  color: #15803d;
   border-color: var(--status-online-border);
 }
 
@@ -544,12 +565,12 @@ body {
 }
 
 .lyric-line.active {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 700;
   line-height: 1.45;
   color: var(--text-primary);
-  background: var(--bg-surface-raised);
-  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.9);
   padding: 8px 12px;
   border-radius: var(--radius-sm);
   letter-spacing: -0.01em;
@@ -563,7 +584,7 @@ body {
 .lyric-translation {
   margin-top: 5px;
   padding-top: 5px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid rgba(20, 20, 20, 0.1);
   font-size: 11.5px;
   font-weight: 450;
   line-height: 1.4;
@@ -595,7 +616,7 @@ body {
   font-size: 11.5px;
   font-family: var(--font-mono);
   line-height: 1.45;
-  color: #d4d4d8;
+  color: #141414;
   margin-top: 4px;
   white-space: normal;
   overflow-wrap: break-word;
@@ -641,29 +662,29 @@ body {
 }
 
 .log-time {
-  color: #52525b;
+  color: rgba(20, 20, 20, 0.45);
   flex-shrink: 0;
   user-select: none;
 }
 
 .log-item.success {
-  color: #4ade80;
+  color: #15803d;
 }
 
 .log-item.queued {
-  color: #facc15;
+  color: #a16207;
 }
 
 .log-item.skipped {
-  color: #a1a1aa;
+  color: rgba(20, 20, 20, 0.6);
 }
 
 .log-item.error {
-  color: #f87171;
+  color: #b91c1c;
 }
 
 .log-item.info {
-  color: #a1a1aa;
+  color: rgba(20, 20, 20, 0.6);
 }
 
 /* ================= TAB 2: ACCOUNTS SECTION ================= */
@@ -760,12 +781,12 @@ body {
 }
 
 .form-group input::placeholder {
-  color: #52525b;
+  color: rgba(20, 20, 20, 0.4);
 }
 
 .form-group input:focus {
   border-color: var(--border-focus);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.05);
+  box-shadow: 0 0 0 2px rgba(20, 20, 20, 0.08);
 }
 
 .token-input-wrapper {
@@ -811,7 +832,7 @@ body {
   color: var(--text-primary);
   text-decoration: underline;
   text-underline-offset: 2px;
-  text-decoration-color: #52525b;
+  text-decoration-color: rgba(20, 20, 20, 0.4);
   font-weight: 500;
   transition: text-decoration-color 0.15s ease;
 }
@@ -890,7 +911,7 @@ body {
 }
 
 .item-status.active-label {
-  color: #4ade80;
+  color: #15803d;
   font-weight: 500;
 }
 
@@ -1034,7 +1055,7 @@ body {
   white-space: pre-wrap;
   word-break: break-all;
   user-select: all;
-  color: #d4d4d8;
+  color: #141414;
 }
 
 /* ================= TAB 3: SETTINGS ================= */
@@ -1106,7 +1127,7 @@ body {
   width: 14px;
   left: 2px;
   top: 2px;
-  background-color: var(--text-muted);
+  background-color: rgba(20, 20, 20, 0.55);
   transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.18s ease;
   border-radius: 50%;
 }
@@ -1153,7 +1174,7 @@ input:checked + .switch-slider::before {
 }
 
 .setting-select option {
-  background-color: #121214;
+  background-color: #ffffff;
   color: var(--text-primary);
 }
 
@@ -1183,9 +1204,9 @@ input:checked + .switch-slider::before {
 }
 
 .warning-box {
-  background: rgba(255, 255, 255, 0.025);
+  background: rgba(217, 58, 43, 0.06);
   border: 1px solid var(--border-default);
-  border-left: 2px solid #71717a;
+  border-left: 2px solid #d93a2b;
   border-radius: var(--radius-sm);
   padding: 9px 10px;
   color: var(--text-secondary);
@@ -1202,9 +1223,9 @@ input:checked + .switch-slider::before {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(20, 20, 20, 0.4);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1213,13 +1234,15 @@ input:checked + .switch-slider::before {
 }
 
 .modal-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.9);
   border-radius: var(--radius-lg);
   width: 86%;
   max-width: 332px;
   padding: 20px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 16px 40px rgba(20, 20, 20, 0.25);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   animation: slideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1);
   text-align: left;
 }
@@ -1259,4 +1282,163 @@ input:checked + .switch-slider::before {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
+}
+
+/* ================= V3 LAYOUT — glass, simple (like popup-v3 mockup) ================= */
+/* Background stays plain #f4f4f4 (page behind is the backdrop); cards are the glass. */
+.now-playing-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.np-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+/* Vinyl bigger, like the 68px cover in the v3 mockup (no cover URL exists in PLAYER_STATE) */
+.vinyl-record {
+  width: 68px;
+  height: 68px;
+}
+.vinyl-center {
+  width: 18px;
+  height: 18px;
+}
+/* Progress bar — SOLID brick red, single flat colour. No gradient, no purple. */
+.progress-track {
+  height: 5px;
+  background: rgba(20, 20, 20, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: #d93a2b;
+  border-radius: 999px;
+  transition: width 0.3s linear;
+}
+.progress-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 5px;
+}
+/* Lyrics: no header/badge box — prev / big active / next, centred */
+.lyrics-scroll-container {
+  background: transparent;
+  border: none;
+}
+.lyric-line {
+  font-size: 12px;
+}
+.lyric-line.active {
+  font-size: 18px;
+  font-weight: 800;
+  background: transparent;
+  border: none;
+  padding: 6px;
+}
+/* Discord status as a single pill */
+.sync-discord-status {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: rgba(255, 255, 255, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 999px;
+  padding: 7px 12px 7px 7px;
+}
+.disc-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #141414;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+.status-preview {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--text-primary);
+  margin-top: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Log removed from the dashboard UI (kept in DOM — popup.js writes to it unguarded) */
+.log-card {
+  display: none;
+}
+#lyrics-sync-type {
+  display: none;
+}
+
+/* Album cover (68px, like the v3 mockup) — vinyl shows when there is no cover. */
+.cover-container {
+  flex-shrink: 0;
+  width: 68px;
+  height: 68px;
+  position: relative;
+}
+.track-cover {
+  display: none;
+  width: 68px;
+  height: 68px;
+  border-radius: 14px;
+  object-fit: cover;
+  box-shadow: 0 8px 18px rgba(20, 20, 20, 0.25);
+}
+.cover-container.has-cover .track-cover {
+  display: block;
+}
+.cover-container.has-cover .vinyl-record {
+  display: none;
+}
+
+/* Transport controls (v3 mockup) — real buttons, wired to the player tab. */
+.controls-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.transport-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  color: #141414;
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease;
+}
+.transport-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.85);
+}
+.transport-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.transport-btn.play-btn {
+  width: 46px;
+  height: 46px;
+  background: #141414;
+  color: #ffffff;
+  font-size: 16px;
+  box-shadow: 0 8px 18px rgba(20, 20, 20, 0.25);
+}
+.controls-row .sync-action {
+  margin-left: auto;
 }

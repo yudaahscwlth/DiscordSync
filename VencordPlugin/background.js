@@ -70,6 +70,92 @@ function songKey(song) {
   return song && song.title ? `${song.title}\u0000${song.artist || ""}` : "";
 }
 
+// Album cover fallback: iTunes Search API, then Deezer — both free, no key.
+// Only used when the player page itself gives no artwork (state.cover empty).
+function normCoverText(s) {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/\(.*?\)|\[.*?\]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+async function fetchJsonTimeout(url, ms = 5000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function fetchCoverFromApis(title, artist) {
+  const query = encodeURIComponent([title, artist].filter(Boolean).join(" "));
+  const nt = normCoverText(title);
+  const na = normCoverText(artist);
+  // 1) iTunes Search API
+  const itunes = await fetchJsonTimeout(
+    `https://itunes.apple.com/search?term=${query}&entity=song&limit=5`,
+  );
+  if (itunes && Array.isArray(itunes.results)) {
+    let best = null;
+    let bestScore = 0;
+    for (const r of itunes.results) {
+      if (!r.artworkUrl100) continue;
+      let score = 0;
+      const rt = normCoverText(r.trackName || "");
+      const ra = normCoverText(r.artistName || "");
+      if (rt && nt && (rt === nt || rt.includes(nt) || nt.includes(rt))) score += 2;
+      if (ra && na && (ra === na || ra.includes(na) || na.includes(ra))) score += 2;
+      if (score > bestScore) {
+        bestScore = score;
+        best = r;
+      }
+    }
+    if (best && bestScore >= 2)
+      return best.artworkUrl100.replace("100x100bb.jpg", "600x600bb.jpg");
+  }
+  // 2) Deezer Search API
+  const deezer = await fetchJsonTimeout(
+    `https://api.deezer.com/search?q=${query}&limit=5`,
+  );
+  if (deezer && Array.isArray(deezer.data)) {
+    let best = null;
+    let bestScore = 0;
+    for (const t of deezer.data) {
+      if (!t.album || !t.album.cover_xl) continue;
+      let score = 0;
+      const rt = normCoverText(t.title || "");
+      const ra = normCoverText((t.artist && t.artist.name) || "");
+      if (rt && nt && (rt === nt || rt.includes(nt) || nt.includes(rt))) score += 2;
+      if (ra && na && (ra === na || ra.includes(na) || na.includes(ra))) score += 2;
+      if (score > bestScore) {
+        bestScore = score;
+        best = t;
+      }
+    }
+    if (best && bestScore >= 2) return best.album.cover_xl;
+  }
+  return "";
+}
+// Non-blocking: look up the cover, then attach it to the stored song if it is still playing.
+async function fillCoverFromApis(state) {
+  if (!state || state.cover || !state.title) return;
+  const key = songKey(state);
+  const cover = await fetchCoverFromApis(state.title, state.artist || "");
+  if (!cover) return;
+  const data = await chrome.storage.local.get(["currentSong"]);
+  if (!data.currentSong || songKey(data.currentSong) !== key) return; // song already changed
+  data.currentSong.cover = cover;
+  await chrome.storage.local.set({ currentSong: data.currentSong });
+  chrome.runtime
+    .sendMessage({ type: "SONG_UPDATED", currentSong: data.currentSong, songChanged: false })
+    .catch(() => {});
+}
+
 function estimatePosition(song) {
   if (!song) return 0;
   const base = Number.isFinite(song.position) ? song.position : 0;
@@ -753,6 +839,8 @@ async function processPlayerState(state) {
     triggerSongSync(state).catch((err) =>
       console.error("[Background] triggerSongSync failed:", err),
     );
+    // Album cover: DOM art first (state.cover); otherwise look it up by title/artist.
+    if (!state.cover) fillCoverFromApis(state).catch(() => {});
   } else {
     if (prevSong && prevSong.paused !== state.paused) {
       if (state.paused) {
@@ -835,6 +923,18 @@ async function handleMessage(message, sender) {
           });
       } else {
         injectContentScriptsToOpenTabs().catch(() => {});
+      }
+      return { success: true };
+    }
+
+    case "MEDIA_CONTROL": {
+      const data = await chrome.storage.local.get(["currentSong"]);
+      if (data.currentSong && data.currentSong.tabId) {
+        chrome.tabs
+          .sendMessage(data.currentSong.tabId, { type: "MEDIA_CONTROL", action: message.action })
+          .catch(() => {
+            injectContentScriptsToOpenTabs().catch(() => {});
+          });
       }
       return { success: true };
     }

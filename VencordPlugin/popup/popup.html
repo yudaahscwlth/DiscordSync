@@ -17,17 +17,7 @@
       <!-- Header -->
       <header class="app-header">
         <div class="logo-area">
-          <span class="logo-icon"
-            ><svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 256 256"
-              fill="currentColor"
-              class="ph-svg"
-            >
-              <path
-                d="M212.92,17.69a8,8,0,0,0-6.86-1.45l-128,32A8,8,0,0,0,72,56V166.08A36,36,0,1,0,88,196V110.25l112-28v51.83A36,36,0,1,0,216,164V24A8,8,0,0,0,212.92,17.69ZM52,216a20,20,0,1,1,20-20A20,20,0,0,1,52,216ZM88,93.75V62.25l112-28v31.5ZM180,184a20,20,0,1,1,20-20A20,20,0,0,1,180,184Z"
-              /></svg
-          ></span>
+          <span class="logo-icon"><img src="../icons/icon-bubble-final-48.png" alt="Lyric Sync"></span>
           <h1 class="logo-text">Lyric Sync</h1>
         </div>
         <div class="status-indicators">
@@ -48,6 +38,25 @@
             <span class="indicator-label">Discord</span>
           </div>
         </div>
+                <button
+                  type="button"
+                  class="pin-lyrics-btn"
+                  id="btn-pin-lyrics"
+                  title="Sematkan lirik mengambang di atas aplikasi lain (Always on Top)"
+                  disabled
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 256 256"
+                    fill="currentColor"
+                    class="ph-svg"
+                  >
+                    <path
+                      d="M235.32,81.37,174.63,20.69a16,16,0,0,0-22.63,0L98.37,74.49c-10.66-3.34-35-7.37-60.4,13.14a16,16,0,0,0-1.29,23.78L85,159.71,42.34,202.34a8,8,0,0,0,11.32,11.32L96.29,171l48.29,48.29A16,16,0,0,0,155.9,224c.38,0,.75,0,1.13,0a15.93,15.93,0,0,0,11.64-6.33c19.64-26.1,17.75-47.32,13.19-60L235.33,104A16,16,0,0,0,235.32,81.37ZM224,92.69h0l-57.27,57.46a8,8,0,0,0-1.49,9.22c9.46,18.93-1.8,38.59-9.34,48.62L48,100.08c12.08-9.74,23.64-12.31,32.48-12.31A40.13,40.13,0,0,1,96.81,91a8,8,0,0,0,9.25-1.51L163.32,32,224,92.68Z"
+                    />
+                  </svg>
+                  <span id="pin-lyrics-label">Pin</span>
+                </button>
       </header>
 
       <!-- Navigation Tabs -->
@@ -102,7 +111,9 @@
         <section id="tab-dashboard" class="content-pane active">
           <!-- Now Playing Card -->
           <div class="now-playing-card">
-            <div class="vinyl-container">
+            <div class="np-row">
+            <div class="cover-container" id="cover-container">
+              <img id="track-cover" class="track-cover" alt="" referrerpolicy="no-referrer">
               <div class="vinyl-record" id="vinyl-record">
                 <div class="vinyl-center"></div>
               </div>
@@ -118,44 +129,30 @@
                 Putar lagu di Spotify Web, YT Music, atau YouTube
               </p>
             </div>
-            <div class="sync-action">
-              <button
-                class="action-btn pause-btn"
-                id="btn-toggle-sync-active"
-                disabled
-              >
-                Pause Sync
-              </button>
+            </div>
+            <div class="progress-wrap">
+              <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+              <div class="progress-times"><span id="progress-elapsed">00:00</span><span id="progress-remaining">-00:00</span></div>
+            </div>
+            <div class="controls-row">
+              <button type="button" class="transport-btn" id="btn-prev" title="Lagu sebelumnya" disabled>&#9198;</button>
+              <button type="button" class="transport-btn play-btn" id="btn-play-pause" title="Putar / Jeda" disabled>&#9208;</button>
+              <button type="button" class="transport-btn" id="btn-next" title="Lagu berikutnya" disabled>&#9197;</button>
+              <div class="sync-action">
+                <button
+                  class="action-btn pause-btn"
+                  id="btn-toggle-sync-active"
+                  disabled
+                >
+                  Pause Sync
+                </button>
+              </div>
             </div>
           </div>
 
           <!-- Lyrics Sync Viewer -->
           <div class="lyrics-card">
-            <div class="card-header">
-              <h3 class="card-title">Visualisasi Lirik</h3>
-              <div class="card-header-actions">
-                <span class="badge" id="lyrics-sync-type">Unsynced</span>
-                <button
-                  type="button"
-                  class="pin-lyrics-btn"
-                  id="btn-pin-lyrics"
-                  title="Sematkan lirik mengambang di atas aplikasi lain (Always on Top)"
-                  disabled
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 256 256"
-                    fill="currentColor"
-                    class="ph-svg"
-                  >
-                    <path
-                      d="M235.32,81.37,174.63,20.69a16,16,0,0,0-22.63,0L98.37,74.49c-10.66-3.34-35-7.37-60.4,13.14a16,16,0,0,0-1.29,23.78L85,159.71,42.34,202.34a8,8,0,0,0,11.32,11.32L96.29,171l48.29,48.29A16,16,0,0,0,155.9,224c.38,0,.75,0,1.13,0a15.93,15.93,0,0,0,11.64-6.33c19.64-26.1,17.75-47.32,13.19-60L235.33,104A16,16,0,0,0,235.32,81.37ZM224,92.69h0l-57.27,57.46a8,8,0,0,0-1.49,9.22c9.46,18.93-1.8,38.59-9.34,48.62L48,100.08c12.08-9.74,23.64-12.31,32.48-12.31A40.13,40.13,0,0,1,96.81,91a8,8,0,0,0,9.25-1.51L163.32,32,224,92.68Z"
-                    />
-                  </svg>
-                  <span id="pin-lyrics-label">Pin</span>
-                </button>
-              </div>
-            </div>
+            <span class="badge" id="lyrics-sync-type" style="display: none">Unsynced</span>
             <div class="lyrics-scroll-container">
               <div class="lyrics-view" id="lyrics-viewer">
                 <div class="lyric-line previous" id="lyric-prev">...</div>
@@ -169,10 +166,8 @@
               </div>
             </div>
             <div class="sync-discord-status">
-              <span class="status-label" id="discord-sync-label">SYNCING TO DISCORD</span>
-              <div class="status-preview" id="discord-status-preview">
-                Menunggu musik...
-              </div>
+              <span class="disc-avatar">RY</span>
+              <div class="status-preview" id="discord-status-preview">Menunggu musik...</div>
             </div>
           </div>
 

@@ -287,9 +287,39 @@ function setIndicator(type, isOnline) {
   }
 }
 
+// Progress bar (solid single colour in CSS, no gradient) — position/duration come from PLAYER_STATE
+function fmtProgressTime(ms) {
+  if (!Number.isFinite(ms) || ms < 0) ms = 0;
+  const total = Math.floor(ms / 1000);
+  return String(Math.floor(total / 60)).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0');
+}
+function updateProgress(song) {
+  const fill = document.getElementById('progress-fill');
+  const elapsedEl = document.getElementById('progress-elapsed');
+  const remainingEl = document.getElementById('progress-remaining');
+  if (!fill || !elapsedEl || !remainingEl) return;
+  if (!song || !song.title || !Number.isFinite(song.duration) || song.duration <= 0) {
+    fill.style.width = '0%';
+    elapsedEl.textContent = '00:00';
+    remainingEl.textContent = '-00:00';
+    return;
+  }
+  const base = Number.isFinite(song.position) ? song.position : 0;
+  const elapsedLive = song.paused ? 0 : Math.max(0, Date.now() - (song.receivedAt || Date.now()));
+  const pos = Math.min(base + elapsedLive, song.duration);
+  fill.style.width = (pos / song.duration * 100).toFixed(1) + '%';
+  elapsedEl.textContent = fmtProgressTime(pos);
+  remainingEl.textContent = '-' + fmtProgressTime(song.duration - pos);
+}
+
 // Update Now Playing UI card
 function updateNowPlaying(song) {
   const vinyl = document.getElementById('vinyl-record');
+  const playPauseBtn = document.getElementById('btn-play-pause');
+  const prevBtn = document.getElementById('btn-prev');
+  const nextBtn = document.getElementById('btn-next');
+  const coverContainer = document.getElementById('cover-container');
+  const coverImg = document.getElementById('track-cover');
   const title = document.getElementById('track-title');
   const artist = document.getElementById('track-artist');
   const source = document.getElementById('track-source-label');
@@ -299,6 +329,14 @@ function updateNowPlaying(song) {
   if (song && song.title) {
     title.textContent = song.title;
     artist.textContent = song.artist || 'Unknown Artist';
+    // Album cover: show the real art when we have it, vinyl otherwise.
+    if (song.cover) {
+      if (coverImg.getAttribute('src') !== song.cover) coverImg.src = song.cover;
+      coverContainer.classList.add('has-cover');
+    } else {
+      coverContainer.classList.remove('has-cover');
+      coverImg.removeAttribute('src');
+    }
     source.textContent = `DIPUTAR DI: ${song.domain.replace('www.', '').toUpperCase()}`;
     
     if (song.paused) {
@@ -311,20 +349,35 @@ function updateNowPlaying(song) {
     
     // Enable sync & pin controls whenever a track is detected
     toggleBtn.disabled = false;
+    if (playPauseBtn) {
+      playPauseBtn.disabled = false;
+      playPauseBtn.textContent = song.paused ? '\u25B6' : '\u23F8';
+    }
+    if (prevBtn) prevBtn.disabled = false;
+    if (nextBtn) nextBtn.disabled = false;
     if (pinBtn) pinBtn.disabled = !song.tabId;
     updateSyncButtonState();
     refreshPipStatus(song.tabId);
   } else {
+    coverContainer.classList.remove('has-cover');
+    coverImg.removeAttribute('src');
     title.textContent = 'Tidak ada musik terdeteksi';
     artist.textContent = 'Putar lagu di Spotify Web, YT Music, atau YouTube';
     source.textContent = 'TIDAK ADA LAGU';
     vinyl.classList.remove('playing');
     setIndicator('media', false);
     toggleBtn.disabled = true;
+    if (playPauseBtn) {
+      playPauseBtn.disabled = true;
+      playPauseBtn.textContent = '\u23F8';
+    }
+    if (prevBtn) prevBtn.disabled = true;
+    if (nextBtn) nextBtn.disabled = true;
     isPipActive = false;
     if (pinBtn) pinBtn.disabled = true;
     updatePinButtonState();
   }
+  updateProgress(song);
 }
 
 // Update Pin Lyrics Button label and active state
@@ -790,6 +843,27 @@ document.getElementById('setting-source-ytmusic').addEventListener('change', sav
 document.getElementById('setting-source-youtube').addEventListener('change', saveSettings);
 
 // Pin / Unpin Always-on-Top Floating Lyrics Box
+// Broken cover URL (deleted art, hotlink block) -> fall back to the vinyl disc.
+const coverImgEl = document.getElementById('track-cover');
+if (coverImgEl) {
+  coverImgEl.addEventListener('error', () => {
+    document.getElementById('cover-container')?.classList.remove('has-cover');
+  });
+}
+
+// Transport controls — real playback control via the player tab (background routes it).
+function sendMediaControl(action) {
+  chrome.runtime.sendMessage({ type: 'MEDIA_CONTROL', action }, () => {
+    void chrome.runtime.lastError;
+  });
+}
+const prevBtnEl = document.getElementById('btn-prev');
+if (prevBtnEl) prevBtnEl.addEventListener('click', () => sendMediaControl('previous'));
+const playPauseBtnEl = document.getElementById('btn-play-pause');
+if (playPauseBtnEl) playPauseBtnEl.addEventListener('click', () => sendMediaControl('toggle'));
+const nextBtnEl = document.getElementById('btn-next');
+if (nextBtnEl) nextBtnEl.addEventListener('click', () => sendMediaControl('next'));
+
 const pinLyricsBtn = document.getElementById('btn-pin-lyrics');
 if (pinLyricsBtn) {
   pinLyricsBtn.addEventListener('click', () => {
@@ -922,6 +996,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 // Smooth 150ms foreground ticker so synced lyrics advance on the exact millisecond while Popup is open
 setInterval(() => {
+  updateProgress(latestSong);
   if (!currentSyncEnabled || !latestSong || latestSong.paused) return;
   if (!latestLyricsState || !latestLyricsState.syncedLyrics) return;
 

@@ -29,7 +29,8 @@
     position: 0,
     duration: 0,
     paused: true,
-    timestamp: 0
+    timestamp: 0,
+    cover: ''
   };
 
   let pollIntervalId = null;
@@ -446,6 +447,55 @@
     return { title, artist };
   }
 
+  function queryImgSrc(...selectors) {
+    for (const sel of selectors) {
+      const img = document.querySelector(sel);
+      const src = img && (img.currentSrc || img.src);
+      if (src && !src.startsWith('data:') && !src.startsWith('blob:')) return src;
+    }
+    return '';
+  }
+
+  // Album cover, in priority order:
+  // 1) Media Session artwork (the player's own art — Spotify, YT Music, YouTube)
+  // 2) The player bar's cover <img> per site
+  // 3) YouTube video thumbnail (no album art exists for plain videos)
+  function scrapeCover() {
+    try {
+      const art = navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.artwork;
+      if (art && art.length) {
+        const sorted = [...art].sort((a, b) => {
+          const pa = parseInt(String(a.sizes || '0x0').split('x')[0], 10) || 0;
+          const pb = parseInt(String(b.sizes || '0x0').split('x')[0], 10) || 0;
+          return pb - pa;
+        });
+        if (sorted[0] && sorted[0].src) return sorted[0].src;
+      }
+    } catch (_) {}
+    const host = window.location.hostname;
+    if (host.includes('open.spotify.com')) {
+      return queryImgSrc(
+        '[data-testid="cover-art-image"]',
+        '[data-testid="now-playing-widget"] img[src*="scdn.co"]',
+        '[data-testid="now-playing-widget"] img'
+      );
+    }
+    if (host.includes('music.youtube.com')) {
+      return queryImgSrc(
+        'ytmusic-player-bar #thumbnail img',
+        'ytmusic-player-bar img[src*="googleusercontent.com"]',
+        '#song-image img',
+        'ytmusic-player-bar img'
+      );
+    }
+    try {
+      const id = new URLSearchParams(window.location.search).get('v');
+      if (id) return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+    } catch (_) {}
+    return '';
+  }
+
+
   // ════════════════════════════════════════════════════════════════════════
   // MODERN 4-WAY RESIZABLE ALWAYS-ON-TOP LYRICS (DOCUMENT PICTURE-IN-PICTURE)
   // ════════════════════════════════════════════════════════════════════════
@@ -710,6 +760,7 @@
   function computeCurrentPiPLines() {
     const media = getMediaElement();
     const { title, artist } = scrapeMetadata();
+    const cover = scrapeCover();
     const timing = scrapePlaybackTiming(media);
 
     const currentSongKey = title ? `${title}\u0000${artist || ''}` : '';
@@ -1130,7 +1181,7 @@
 
     if (!title) {
       if (lastState.title) {
-        lastState = { title: '', artist: '', position: 0, duration: 0, paused: true, timestamp: 0 };
+        lastState = { title: '', artist: '', position: 0, duration: 0, paused: true, timestamp: 0, cover: '' };
         safeSendMessage({ type: 'PLAYER_STOPPED' });
       }
       return;
@@ -1145,6 +1196,7 @@
     const now = Date.now();
 
     const titleChanged = title !== lastState.title || artist !== lastState.artist;
+    const coverChanged = cover !== (lastState.cover || '');
 
     if (titleChanged && lastState.title) {
       const stillShowingOldEnd = duration > 0 && position > duration - 2500 && position > 10000;
@@ -1170,13 +1222,14 @@
     const shouldUpdate =
       force ||
       titleChanged ||
+      coverChanged ||
       pausedChanged ||
       durationChanged ||
       drifted ||
       (!paused && (now - lastState.timestamp >= 1500));
 
     if (shouldUpdate) {
-      lastState = { title, artist, position, duration, paused, timestamp: now };
+      lastState = { title, artist, position, duration, paused, timestamp: now, cover };
 
       safeSendMessage({
         type: 'PLAYER_STATE',
@@ -1186,12 +1239,60 @@
           position,
           duration,
           paused,
+          cover,
           url: window.location.href,
           domain: window.location.hostname,
           tabId: null
         }
       });
     }
+  }
+
+function clickFirst(...selectors) {
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el) {
+        el.click();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Real playback control for the site's own player.
+  // Play/pause toggles the media element directly (works on all three sites);
+  // next/previous click the site's own buttons, previous restarts the song past 3s.
+  function handleMediaControl(action) {
+    const media = getMediaElement();
+    if (action === 'toggle') {
+      if (media) {
+        if (media.paused || media.ended) media.play().catch(() => {});
+        else media.pause();
+      } else {
+        clickFirst(
+          '[data-testid="control-button-playpause"]',
+          'ytmusic-player-bar .play-pause-button',
+          '.ytp-play-button'
+        );
+      }
+    } else if (action === 'next') {
+      clickFirst(
+        '[data-testid="control-button-skip-forward"]',
+        'ytmusic-player-bar .next-button',
+        '.ytp-next-button'
+      );
+    } else if (action === 'previous') {
+      if (media && media.currentTime > 3) {
+        media.currentTime = 0;
+      } else {
+        clickFirst(
+          '[data-testid="control-button-skip-back"]',
+          'ytmusic-player-bar .previous-button',
+          '.ytp-prev-button'
+        );
+      }
+    }
+    updateState(true);
   }
 
   function onMediaStateEvent() {
@@ -1224,6 +1325,12 @@
   try {
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!message || !message.type) return false;
+
+      if (message.type === 'MEDIA_CONTROL') {
+        handleMediaControl(message.action);
+        sendResponse({ ok: true });
+        return false;
+      }
 
       if (message.type === 'REQUEST_PLAYER_STATE') {
         updateState(true);
