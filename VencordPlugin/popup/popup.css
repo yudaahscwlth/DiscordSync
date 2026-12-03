@@ -276,7 +276,7 @@ main.app-content:has(#tab-accounts.active) #active-account-card,
 main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of-type {
   border-radius: 0 0 16px 16px;
   border-top: none;
-  box-shadow: 0 12px 28px rgba(20, 20, 20, 0.12);
+  box-shadow: 0 4px 12px rgba(20, 20, 20, 0.08);
 }
 
 /* ================= CONTENT PANES & CARDS ================= */
@@ -300,7 +300,13 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: none;
+  /* Full-bleed scrollport: the pane spans the container's padding box, so a
+     cut card is sliced flush by the window edge instead of leaving a
+     backdrop strip below it. Padding keeps the cards at their old width. */
+  margin: 0 -16px -16px;
+  padding: 0 16px 16px;
 }
 
 @keyframes fadeIn {
@@ -323,7 +329,7 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
   border: 1px solid rgba(255, 255, 255, 0.9);
   border-radius: var(--radius-lg);
   padding: 14px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 12px 28px rgba(20, 20, 20, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 4px 12px rgba(20, 20, 20, 0.08);
   backdrop-filter: blur(20px) saturate(160%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
 }
