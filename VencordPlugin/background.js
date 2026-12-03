@@ -1,32 +1,177 @@
-import DiscordStatus from './services/discord-status.js';
-import LyricsSyncer from './services/lyrics-syncer.js';
-import LyricsFetcher from './services/lyrics-fetcher.js';
-import { transliterateLRC, transliteratePlain } from './services/romaji-translator.js';
+import DiscordStatus from "./services/discord-status.js";
+import LyricsSyncer from "./services/lyrics-syncer.js";
+import LyricsFetcher from "./services/lyrics-fetcher.js";
+import {
+  transliterateLRC,
+  transliteratePlain,
+  translateLRC,
+  translatePlain,
+} from "./services/romaji-translator.js";
 
 const statusClient = new DiscordStatus();
 const syncer = new LyricsSyncer();
 const fetcher = new LyricsFetcher();
 
 let isInitialized = false;
-const alivePorts = new Set();
+let lastPlayerPing = 0;
 
 const DEFAULT_SETTINGS = {
   updateInterval: 10000,
   showArtist: true,
-  emoji: '🎵',
+  emoji: "🎵",
   sourceSpotify: true,
   sourceYoutubeMusic: true,
   sourceYoutube: true,
   romajiTranslation: true,
-  resetSessionOnClose: true
+  translationLanguage: "off",
+  translationMode: "bilingual",
+  resetSessionOnClose: true,
 };
+
+function buildDiscordStatusText(lyricObj, song, settings) {
+  let baseText = lyricObj?.text || "";
+  const trans = lyricObj?.translation || "";
+
+  if (
+    settings.translationLanguage &&
+    settings.translationLanguage !== "off" &&
+    settings.translationMode === "bilingual" &&
+    trans
+  ) {
+    baseText = `${baseText} (${trans})`;
+  }
+
+  if (settings.showArtist && song && song.artist) {
+    const withArtist = `${baseText} - ${song.artist}`;
+    // Keep full bilingual text readable if adding artist would exceed Discord's 128-char limit
+    if (withArtist.length <= 128 || baseText.length > 120) {
+      return withArtist;
+    }
+    return baseText;
+  }
+
+  return baseText;
+}
+
+// Monotonic counter: bumped whenever the song changes / sync is reset.
+// Any async work started for an older generation is discarded.
+let syncGeneration = 0;
+
+// Tracks the songKey currently being fetched so heartbeats don't duplicate or cancel in-flight requests
+let inFlightSongKey = null;
+
+// Serialize PLAYER_STATE handling so concurrent heartbeats can't race each other
+let playerQueue = Promise.resolve();
+
+// Serialize log writes so concurrent events don't overwrite log history
+let logQueue = Promise.resolve();
+
+function songKey(song) {
+  return song && song.title ? `${song.title}\u0000${song.artist || ""}` : "";
+}
+
+function estimatePosition(song) {
+  if (!song) return 0;
+  const base = Number.isFinite(song.position) ? song.position : 0;
+  if (song.paused) return base;
+  const elapsed = Math.max(0, Date.now() - (song.receivedAt || Date.now()));
+  return base + elapsed;
+}
+
+/**
+ * Inject content.js into already-open music tabs so users don't have to manually
+ * refresh YouTube / YT Music / Spotify after installing or reloading the extension.
+ */
+async function injectContentScriptsToOpenTabs() {
+  if (!chrome.scripting || !chrome.tabs) return;
+  try {
+    const tabs = await chrome.tabs.query({
+      url: [
+        "*://*.youtube.com/*",
+        "*://music.youtube.com/*",
+        "*://open.spotify.com/*",
+      ],
+    });
+    for (const tab of tabs) {
+      if (!tab.id) continue;
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: ["content.js"],
+        });
+      } catch (_) {
+        // Ignore restricted or unloaded tabs
+      }
+    }
+  } catch (err) {
+    console.warn("[Background] Could not query tabs for content script injection:", err);
+  }
+}
+
+async function clearSongSession({
+  clearDiscord = true,
+  removeSong = true,
+} = {}) {
+  syncGeneration++;
+  inFlightSongKey = null;
+  syncer.stop();
+  if (clearDiscord && statusClient.hasToken()) {
+    await statusClient.clearStatus();
+  }
+  const keys = removeSong
+    ? ["currentSong", "lyricsState", "activeLyric"]
+    : ["lyricsState", "activeLyric"];
+  await chrome.storage.local.remove(keys);
+  if (removeSong) {
+    chrome.runtime
+      .sendMessage({ type: "SONG_UPDATED", currentSong: null })
+      .catch(() => {});
+  }
+  chrome.runtime
+    .sendMessage({ type: "LYRICS_LOADED", lyricsState: null })
+    .catch(() => {});
+  chrome.runtime
+    .sendMessage({ type: "LYRIC_CHANGED", activeLyric: null })
+    .catch(() => {});
+}
+
+async function isTabAlive(tabId) {
+  if (!tabId) return true; // Don't kill session if tabId wasn't captured yet
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    return !!tab;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Watchdog: only clears when the player tab is confirmed closed.
+// (Allows 30s buffer for background tab timer throttling)
+setInterval(async () => {
+  if (!syncer._isRunning) return;
+  if (lastPlayerPing === 0 || Date.now() - lastPlayerPing < 30000) return;
+  const data = await chrome.storage.local.get(["currentSong"]);
+  if (!data.currentSong || !data.currentSong.tabId) return;
+  if (!(await isTabAlive(data.currentSong.tabId))) {
+    console.log(
+      "[Background] Watchdog: player tab is confirmed gone. Clearing session.",
+    );
+    await clearSongSession();
+  }
+}, 5000);
 
 // Initialize status client and syncer state from storage
 async function init() {
   if (isInitialized) return;
   isInitialized = true;
 
-  const data = await chrome.storage.local.get(['activeToken', 'syncEnabled', 'currentSong', 'lyricsState', 'settings']);
+  const data = await chrome.storage.local.get([
+    "activeToken",
+    "syncEnabled",
+    "currentSong",
+    "lyricsState",
+    "settings",
+  ]);
   if (data.activeToken) {
     statusClient.setToken(data.activeToken);
   }
@@ -36,256 +181,591 @@ async function init() {
   statusClient.setMinInterval(settings.updateInterval);
 
   const syncEnabled = data.syncEnabled !== false;
+  const alive = data.currentSong
+    ? await isTabAlive(data.currentSong.tabId)
+    : false;
 
-  // Restore syncer if browser was open and playing
-  if (syncEnabled && data.currentSong && !data.currentSong.paused && data.lyricsState) {
-    const song = data.currentSong;
-    const lState = data.lyricsState;
-
-    if (lState.syncedLyrics) {
-      syncer.loadSyncedLyrics(lState.syncedLyrics);
-      syncer.start(song.position);
-    } else if (lState.plainLyrics) {
-      syncer.loadPlainLyrics(lState.plainLyrics);
-      syncer.start();
+  if (!alive || !data.currentSong) {
+    // Player tab is gone -> wipe stale session and clear Discord status
+    if (statusClient.hasToken()) {
+      await statusClient.clearStatus();
+    }
+    await chrome.storage.local.remove([
+      "currentSong",
+      "lyricsState",
+      "activeLyric",
+    ]);
+  } else if (data.currentSong.paused || !syncEnabled) {
+    // Tab is still open (e.g. paused), keep song & lyrics in UI, just ensure Discord status is clean
+    if (statusClient.hasToken()) {
+      await statusClient.clearStatus();
     }
   }
+
+  // Ensure open media tabs have an active content script reporting state
+  injectContentScriptsToOpenTabs().catch(() => {});
 }
 
-// Log formatting and management helper
-async function addLog(type, message) {
-  const time = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const logEntry = { time, type, message };
+// Log formatting and management helper (serialized to avoid race conditions)
+function addLog(type, message) {
+  logQueue = logQueue
+    .then(async () => {
+      const time = new Date().toLocaleTimeString("id-ID", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+      const logEntry = { time, type, message };
 
-  const data = await chrome.storage.local.get(['logs']);
-  const logs = data.logs || [];
-  logs.unshift(logEntry);
-  if (logs.length > 50) logs.pop();
+      const data = await chrome.storage.local.get(["logs"]);
+      const logs = data.logs || [];
+      logs.unshift(logEntry);
+      if (logs.length > 50) logs.pop();
 
-  await chrome.storage.local.set({ logs });
-  
-  // Notify popup if open
-  chrome.runtime.sendMessage({ type: 'LOGS_UPDATED', logs }).catch(() => {});
+      await chrome.storage.local.set({ logs });
+
+      // Notify popup if open
+      chrome.runtime
+        .sendMessage({ type: "LOGS_UPDATED", logs })
+        .catch(() => {});
+    })
+    .catch((err) => console.error("[Background] Failed to write log:", err));
+  return logQueue;
 }
 
 // Connect listeners to DiscordStatus
-statusClient.on('status-updated', async (result) => {
+statusClient.on("status-updated", async (result) => {
   if (result.success) {
-    await addLog('success', `✅ Success: ${result.text}`);
+    await addLog("success", `✅ Discord: ${result.text}`);
   } else {
-    await addLog('error', `❌ Error: Gagal update status: ${result.error} (${result.text})`);
+    await addLog(
+      "error",
+      `❌ Error: Gagal update status: ${result.error} (${result.text})`,
+    );
   }
 });
 
-statusClient.on('status-queued', async (result) => {
-  await addLog('queued', `⏳ Queued: ${result.text}`);
+statusClient.on("status-queued", async (result) => {
+  await addLog("queued", `⏳ Queued: ${result.text}`);
 });
 
-statusClient.on('status-discarded', async (result) => {
-  await addLog('skipped', `⏩ Skipped: ${result.text}`);
+statusClient.on("status-discarded", async (result) => {
+  await addLog("skipped", `⏩ Skipped: ${result.text}`);
 });
 
 // Connect listeners to LyricsSyncer
-syncer.on('lineChanged', async (event) => {
-  console.log('[Background] Line changed:', event.text);
-  
+syncer.on("lineChanged", async (event) => {
+  const gen = syncGeneration;
+  console.log("[Background] Line changed:", event.text, "index:", event.index);
+
   const activeLyric = {
     text: event.text,
+    translation: event.translation || "",
     index: event.index,
     total: event.total,
-    isSynced: event.isSynced
+    isSynced: event.isSynced,
+    isIntro: !!event.isIntro,
   };
-  
+
   await chrome.storage.local.set({ activeLyric });
-  
-  chrome.runtime.sendMessage({
-    type: 'LYRIC_CHANGED',
-    activeLyric
-  }).catch(() => {});
+  if (gen !== syncGeneration) return; // song changed meanwhile
+
+  chrome.runtime
+    .sendMessage({
+      type: "LYRIC_CHANGED",
+      activeLyric,
+    })
+    .catch(() => {});
 
   if (statusClient.hasToken()) {
-    const data = await chrome.storage.local.get(['settings', 'currentSong']);
-    const settings = data.settings || { updateInterval: 10000, showArtist: true, emoji: '🎵' };
-    let statusText = event.text;
+    if (event.isIntro) {
+      // Song is in intro / rhythm section before first lyric:
+      // Clear Discord status immediately so old song lyrics don't linger
+      await statusClient.clearStatus();
+    } else {
+      const data = await chrome.storage.local.get(["settings", "currentSong"]);
+      if (gen !== syncGeneration || !syncer._isRunning) return; // stale line, drop it
+      const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+      const statusText = buildDiscordStatusText(
+        activeLyric,
+        data.currentSong,
+        settings,
+      );
 
-    if (settings.showArtist && data.currentSong && data.currentSong.artist) {
-      statusText = `${event.text} - ${data.currentSong.artist}`;
+      await statusClient.updateStatus(statusText, settings.emoji);
     }
-
-    await statusClient.updateStatus(statusText, settings.emoji);
   }
 });
 
-// Disconnect from active Discord session
+// Disconnect from active Discord session ONLY (keep local song & lyrics syncing!)
 async function disconnectActive() {
-  syncer.stop();
   if (statusClient.hasToken()) {
-    await statusClient.clearStatus();
+    await statusClient.clearStatus(true);
   }
   statusClient.setToken(null);
-  await chrome.storage.local.remove(['activeAccount', 'activeToken', 'activeUser', 'currentSong', 'lyricsState', 'activeLyric']);
-  await addLog('info', 'Akun terputus dan sesi dibersihkan.');
+  await chrome.storage.local.remove([
+    "activeAccount",
+    "activeToken",
+    "activeUser",
+  ]);
+  await addLog(
+    "info",
+    "Akun Discord diputuskan (sinkronisasi lirik lokal tetap berjalan).",
+  );
 }
 
 // Search and trigger lyrics synchronization
+// NOTE: Lyrics are ALWAYS fetched and synced locally regardless of Discord connection.
+//       Discord status updates are gated via statusClient.hasToken().
 async function triggerSongSync(song) {
-  const data = await chrome.storage.local.get(['syncEnabled', 'activeToken', 'settings']);
-  if (data.syncEnabled === false || !data.activeToken) {
-    return;
-  }
+  const gen = ++syncGeneration;
+  const key = songKey(song);
+  inFlightSongKey = key;
+  const isStale = () => gen !== syncGeneration;
 
-  const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  try {
+    // Stop syncer for previous song
+    syncer.stop();
 
-  syncer.stop();
-  await addLog('info', `Mencari lirik: "${song.title}" - ${song.artist}`);
-  const result = await fetcher.fetchLyrics(song.title, song.artist, song.duration / 1000);
-
-  if (result.success) {
-    // Apply Romaji transliteration if enabled
-    if (settings.romajiTranslation) {
-      try {
-        if (result.syncedLyrics) {
-          result.syncedLyrics = await transliterateLRC(result.syncedLyrics);
-        } else if (result.plainLyrics) {
-          result.plainLyrics = await transliteratePlain(result.plainLyrics);
-        }
-      } catch (err) {
-        console.error('[Background] Romaji transliteration failed:', err);
-      }
+    const data = await chrome.storage.local.get(["syncEnabled", "settings"]);
+    if (data.syncEnabled === false || isStale()) {
+      await chrome.storage.local.remove(["lyricsState", "activeLyric"]);
+      chrome.runtime
+        .sendMessage({ type: "LYRICS_LOADED", lyricsState: null })
+        .catch(() => {});
+      chrome.runtime
+        .sendMessage({ type: "LYRIC_CHANGED", activeLyric: null })
+        .catch(() => {});
+      return;
     }
 
-    const lState = {
-      syncedLyrics: result.syncedLyrics,
-      plainLyrics: result.plainLyrics,
-      instrumental: result.instrumental,
-      allLines: []
+    // Broadcast explicit loading state so UI shows "Mencari lirik..." instead of "Tidak ditemukan"
+    const loadingState = {
+      songKey: key,
+      loading: true,
+      notFound: false,
+      syncedLyrics: null,
+      plainLyrics: null,
+      instrumental: false,
+      allLines: [],
     };
+    await chrome.storage.local.set({ lyricsState: loadingState });
+    await chrome.storage.local.remove(["activeLyric"]);
+    chrome.runtime
+      .sendMessage({ type: "LYRICS_LOADED", lyricsState: loadingState })
+      .catch(() => {});
+    chrome.runtime
+      .sendMessage({ type: "LYRIC_CHANGED", activeLyric: null })
+      .catch(() => {});
 
-    if (result.instrumental) {
-      lState.allLines = ['[Instrumental]'];
-      await chrome.storage.local.set({ lyricsState: lState });
-      chrome.runtime.sendMessage({ type: 'LYRICS_LOADED', lyricsState: lState }).catch(() => {});
+    const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
 
-      await addLog('success', '🎵 Lagu instrumental (tanpa lirik).');
-      if (!song.paused) {
-        const settingsData = await chrome.storage.local.get(['settings']);
-        const settings = { ...DEFAULT_SETTINGS, ...(settingsData.settings || {}) };
-        await statusClient.updateStatus("Instrumental", settings.emoji);
-      } else {
-        await statusClient.clearStatus();
+    await addLog("info", `Mencari lirik: "${song.title}" - ${song.artist}`);
+    const result = await fetcher.fetchLyrics(
+      song.title,
+      song.artist,
+      (song.duration || 0) / 1000,
+    );
+    if (isStale()) {
+      console.log(`[Background] Discarding stale lyrics for "${song.title}"`);
+      return;
+    }
+
+    const hasUsableLyrics =
+      result &&
+      result.success &&
+      (result.instrumental || result.syncedLyrics || result.plainLyrics);
+
+    if (hasUsableLyrics) {
+      const rawSynced = result.syncedLyrics || null;
+      const rawPlain = result.plainLyrics || null;
+      const transLang =
+        settings.translationLanguage === "id" ||
+        settings.translationLanguage === "en"
+          ? settings.translationLanguage
+          : "off";
+      const transMode = settings.translationMode || "bilingual";
+
+      let primarySynced = rawSynced;
+      let primaryPlain = rawPlain;
+      let translatedSynced = null;
+      let translatedPlain = null;
+
+      if (!result.instrumental) {
+        try {
+          if (transLang !== "off" && transMode === "replace") {
+            // Replace mode: primary lyric directly becomes the Indonesian / English translation
+            if (rawSynced) {
+              primarySynced = await translateLRC(rawSynced, transLang);
+            } else if (rawPlain) {
+              primaryPlain = await translatePlain(rawPlain, transLang);
+            }
+          } else {
+            // Bilingual / UI-only / Off: run Romanization and Translation in parallel from original script
+            const romajiTask = settings.romajiTranslation
+              ? rawSynced
+                ? transliterateLRC(rawSynced)
+                : rawPlain
+                  ? transliteratePlain(rawPlain)
+                  : Promise.resolve(null)
+              : Promise.resolve(null);
+
+            const translateTask =
+              transLang !== "off"
+                ? rawSynced
+                  ? translateLRC(rawSynced, transLang)
+                  : rawPlain
+                    ? translatePlain(rawPlain, transLang)
+                    : Promise.resolve(null)
+                : Promise.resolve(null);
+
+            const [romajiOut, transOut] = await Promise.all([
+              romajiTask,
+              translateTask,
+            ]);
+
+            if (romajiOut) {
+              if (rawSynced) primarySynced = romajiOut;
+              else if (rawPlain) primaryPlain = romajiOut;
+            }
+            if (transOut) {
+              if (rawSynced) translatedSynced = transOut;
+              else if (rawPlain) translatedPlain = transOut;
+            }
+          }
+        } catch (err) {
+          console.error(
+            "[Background] Romanization / translation pipeline failed:",
+            err,
+          );
+        }
+        if (isStale()) return;
+
+        if (transLang !== "off") {
+          const langLabel =
+            transLang === "id" ? "Bahasa Indonesia" : "Bahasa Inggris";
+          await addLog("info", `🌐 Terjemahan aktif: ${langLabel}.`);
+          if (isStale()) return;
+        }
       }
-    } else if (result.syncedLyrics) {
-      syncer.loadSyncedLyrics(result.syncedLyrics);
-      lState.allLines = syncer.getAllLines();
-      await chrome.storage.local.set({ lyricsState: lState });
-      chrome.runtime.sendMessage({ type: 'LYRICS_LOADED', lyricsState: lState }).catch(() => {});
 
-      await addLog('success', '✅ Lirik sinkron ditemukan.');
-      if (!song.paused) {
-        syncer.start(song.position);
-      } else {
-        await statusClient.clearStatus();
+      const lState = {
+        songKey: key,
+        loading: false,
+        notFound: false,
+        syncedLyrics: primarySynced,
+        plainLyrics: primaryPlain,
+        translatedLyrics: translatedSynced || translatedPlain || null,
+        instrumental: !!result.instrumental,
+        allLines: [],
+        translatedLines: [],
+      };
+
+      // Use the freshest playback info for this song (fetch may have taken a while)
+      const latest = (await chrome.storage.local.get(["currentSong"]))
+        .currentSong;
+      if (isStale() || !latest || songKey(latest) !== key) return;
+      const paused = !!latest.paused;
+      const position = estimatePosition(latest);
+
+      if (result.instrumental) {
+        lState.allLines = ["[Instrumental]"];
+        await chrome.storage.local.set({ lyricsState: lState });
+        chrome.runtime
+          .sendMessage({ type: "LYRICS_LOADED", lyricsState: lState })
+          .catch(() => {});
+
+        await addLog("success", "🎵 Lagu instrumental (tanpa lirik).");
+        if (isStale()) return;
+        if (statusClient.hasToken()) {
+          if (!paused) {
+            await statusClient.updateStatus("Instrumental", settings.emoji);
+          } else {
+            await statusClient.clearStatus();
+          }
+        }
+      } else if (primarySynced) {
+        syncer.loadSyncedLyrics(primarySynced, translatedSynced);
+        lState.allLines = syncer.getAllLines();
+        lState.translatedLines = syncer.getTranslatedLines();
+        lState.timedLines = syncer.getTimedLines();
+        await chrome.storage.local.set({ lyricsState: lState });
+        chrome.runtime
+          .sendMessage({ type: "LYRICS_LOADED", lyricsState: lState })
+          .catch(() => {});
+
+        await addLog("success", "✅ Lirik sinkron ditemukan.");
+        if (isStale()) return;
+        if (!paused) {
+          syncer.start(position);
+        } else {
+          const previewLine = syncer.peekAt(position);
+          if (previewLine) {
+            await chrome.storage.local.set({ activeLyric: previewLine });
+            chrome.runtime
+              .sendMessage({ type: "LYRIC_CHANGED", activeLyric: previewLine })
+              .catch(() => {});
+          }
+          if (statusClient.hasToken()) {
+            await statusClient.clearStatus();
+          }
+        }
+      } else if (primaryPlain) {
+        syncer.loadPlainLyrics(primaryPlain, translatedPlain);
+        lState.allLines = syncer.getAllLines();
+        lState.translatedLines = syncer.getTranslatedLines();
+        await chrome.storage.local.set({ lyricsState: lState });
+        chrome.runtime
+          .sendMessage({ type: "LYRICS_LOADED", lyricsState: lState })
+          .catch(() => {});
+
+        await addLog("success", "ℹ️ Lirik teks biasa ditemukan.");
+        if (isStale()) return;
+        if (!paused) {
+          syncer.start();
+        } else {
+          const previewLine = syncer.peekAt(0);
+          if (previewLine) {
+            await chrome.storage.local.set({ activeLyric: previewLine });
+            chrome.runtime
+              .sendMessage({ type: "LYRIC_CHANGED", activeLyric: previewLine })
+              .catch(() => {});
+          }
+          if (statusClient.hasToken()) {
+            await statusClient.clearStatus();
+          }
+        }
       }
-    } else if (result.plainLyrics) {
-      syncer.loadPlainLyrics(result.plainLyrics);
-      lState.allLines = syncer.getAllLines();
-      await chrome.storage.local.set({ lyricsState: lState });
-      chrome.runtime.sendMessage({ type: 'LYRICS_LOADED', lyricsState: lState }).catch(() => {});
-
-      await addLog('success', 'ℹ️ Lirik teks biasa ditemukan.');
-      if (!song.paused) {
-        syncer.start();
-      } else {
+    } else {
+      await addLog("error", `❌ Lirik tidak ditemukan untuk "${song.title}".`);
+      if (isStale()) return;
+      const notFoundState = {
+        songKey: key,
+        loading: false,
+        notFound: true,
+        syncedLyrics: null,
+        plainLyrics: null,
+        instrumental: false,
+        allLines: [],
+      };
+      await chrome.storage.local.set({ lyricsState: notFoundState });
+      await chrome.storage.local.remove(["activeLyric"]);
+      chrome.runtime
+        .sendMessage({ type: "LYRICS_LOADED", lyricsState: notFoundState })
+        .catch(() => {});
+      chrome.runtime
+        .sendMessage({ type: "LYRIC_CHANGED", activeLyric: null })
+        .catch(() => {});
+      if (statusClient.hasToken()) {
         await statusClient.clearStatus();
       }
     }
-  } else {
-    await addLog('error', `❌ Lirik tidak ditemukan untuk "${song.title}".`);
-    await chrome.storage.local.remove(['lyricsState', 'activeLyric']);
-    chrome.runtime.sendMessage({ type: 'LYRICS_LOADED', lyricsState: null }).catch(() => {});
-    await statusClient.clearStatus();
+  } finally {
+    if (gen === syncGeneration && inFlightSongKey === key) {
+      inFlightSongKey = null;
+    }
   }
 }
 
-// Process state updates from Content Script
-async function handlePlayerState(state) {
+/**
+ * Ensure lyrics are loaded and synced for the current song state.
+ * Recovers cleanly if lyricsState was missing, service worker restarted, or user seeked while paused.
+ */
+async function ensureLyricsAndSync(state) {
+  const key = songKey(state);
+  if (!key) return;
+
+  const stored = await chrome.storage.local.get([
+    "lyricsState",
+    "activeLyric",
+    "settings",
+  ]);
+  const l = stored.lyricsState;
+
+  // Missing lyrics, wrong song, invalid cached LRC, or orphaned loading state after SW restart -> fetch now
+  if (
+    !l ||
+    l.songKey !== key ||
+    (l.loading && inFlightSongKey !== key) ||
+    (l.syncedLyrics &&
+      !fetcher.isValidSyncedLRC(l.syncedLyrics, (state.duration || 0) / 1000))
+  ) {
+    if (inFlightSongKey !== key) {
+      triggerSongSync(state).catch((err) =>
+        console.error("[Background] triggerSongSync recovery failed:", err),
+      );
+    }
+    return;
+  }
+
+  // Still fetching or already confirmed not found for this song -> nothing to restart
+  if (l.loading || l.notFound) {
+    return;
+  }
+
+  const position = estimatePosition(state);
+
+  if (state.paused) {
+    if (syncer._isRunning) {
+      syncer.stop();
+      if (statusClient.hasToken()) {
+        await statusClient.clearStatus();
+      }
+    }
+    // Keep lyric preview accurate when paused or seeking while paused
+    if (l.syncedLyrics) {
+      if (!syncer._isSynced || syncer._lines.length === 0) {
+        syncer.loadSyncedLyrics(l.syncedLyrics, l.translatedLyrics || null);
+      }
+      const previewLine = syncer.peekAt(position);
+      if (
+        previewLine &&
+        (!stored.activeLyric || stored.activeLyric.index !== previewLine.index)
+      ) {
+        await chrome.storage.local.set({ activeLyric: previewLine });
+        chrome.runtime
+          .sendMessage({ type: "LYRIC_CHANGED", activeLyric: previewLine })
+          .catch(() => {});
+      }
+    } else if (l.plainLyrics && !stored.activeLyric) {
+      if (syncer._plainLines.length === 0) {
+        syncer.loadPlainLyrics(l.plainLyrics, l.translatedLyrics || null);
+      }
+      const previewLine = syncer.peekAt(0);
+      if (previewLine) {
+        await chrome.storage.local.set({ activeLyric: previewLine });
+        chrome.runtime
+          .sendMessage({ type: "LYRIC_CHANGED", activeLyric: previewLine })
+          .catch(() => {});
+      }
+    }
+    return;
+  }
+
+  // Song is actively playing
+  if (l.instrumental) {
+    if (statusClient.hasToken()) {
+      const settings = { ...DEFAULT_SETTINGS, ...(stored.settings || {}) };
+      await statusClient.updateStatus("Instrumental", settings.emoji);
+    }
+    return;
+  }
+
+  if (!syncer._isRunning) {
+    if (l.syncedLyrics) {
+      syncer.loadSyncedLyrics(l.syncedLyrics, l.translatedLyrics || null);
+      syncer.start(position);
+    } else if (l.plainLyrics) {
+      syncer.loadPlainLyrics(l.plainLyrics, l.translatedLyrics || null);
+      syncer.start();
+    }
+  } else {
+    syncer.syncPosition(position);
+  }
+}
+
+// Process state updates from Content Script (serialized)
+function handlePlayerState(state) {
+  playerQueue = playerQueue
+    .then(() => processPlayerState(state))
+    .catch((err) =>
+      console.error("[Background] Error handling player state:", err),
+    );
+  return playerQueue;
+}
+
+async function processPlayerState(state) {
   await init();
 
-  const data = await chrome.storage.local.get(['syncEnabled', 'activeToken', 'currentSong', 'settings']);
-  if (data.syncEnabled === false) return;
+  if (!state || !state.title) return; // nothing playable detected in this tab
+  state.receivedAt = Date.now();
+
+  const data = await chrome.storage.local.get([
+    "syncEnabled",
+    "currentSong",
+    "settings",
+  ]);
 
   const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
 
   // Check if this source/domain is allowed
-  const domain = state.domain || '';
+  const domain = state.domain || "";
   let isSourceDisabled = false;
-  if (domain.includes('spotify.com') && settings.sourceSpotify === false) isSourceDisabled = true;
-  if (domain.includes('music.youtube.com') && settings.sourceYoutubeMusic === false) isSourceDisabled = true;
-  if (domain.includes('youtube.com') && !domain.includes('music.youtube.com') && settings.sourceYoutube === false) isSourceDisabled = true;
+  if (domain.includes("spotify.com") && settings.sourceSpotify === false)
+    isSourceDisabled = true;
+  if (
+    domain.includes("music.youtube.com") &&
+    settings.sourceYoutubeMusic === false
+  )
+    isSourceDisabled = true;
+  if (
+    domain.includes("youtube.com") &&
+    !domain.includes("music.youtube.com") &&
+    settings.sourceYoutube === false
+  )
+    isSourceDisabled = true;
 
   if (isSourceDisabled) {
     const currentSong = data.currentSong;
     if (currentSong && currentSong.domain === state.domain) {
-      syncer.stop();
-      await statusClient.clearStatus();
-      await chrome.storage.local.remove(['currentSong', 'lyricsState', 'activeLyric']);
-      chrome.runtime.sendMessage({ type: 'SONG_UPDATED', currentSong: null }).catch(() => {});
-      chrome.runtime.sendMessage({ type: 'LYRICS_LOADED', lyricsState: null }).catch(() => {});
+      await clearSongSession();
     }
     return;
   }
 
   const prevSong = data.currentSong;
 
-  // Update current song state in storage
+  // Tab ownership: a paused/idle tab must not hijack the session of another tab that is playing
+  if (
+    prevSong &&
+    prevSong.tabId &&
+    state.tabId &&
+    prevSong.tabId !== state.tabId
+  ) {
+    if (state.paused) return;
+    if (
+      !prevSong.paused &&
+      (await isTabAlive(prevSong.tabId)) &&
+      Date.now() - (prevSong.receivedAt || 0) < 6000
+    ) {
+      return; // the owning tab is still actively playing
+    }
+  }
+
+  // Always update current song state in storage so Now Playing & Resume Sync stay responsive
   await chrome.storage.local.set({ currentSong: state });
 
-  chrome.runtime.sendMessage({
-    type: 'SONG_UPDATED',
-    currentSong: state
-  }).catch(() => {});
+  const songChanged = songKey(prevSong) !== songKey(state);
 
-  if (!data.activeToken) return;
+  chrome.runtime
+    .sendMessage({
+      type: "SONG_UPDATED",
+      currentSong: state,
+      songChanged: songChanged,
+    })
+    .catch(() => {});
 
-  const songChanged = !prevSong || prevSong.title !== state.title || prevSong.artist !== state.artist;
+  // Respect global sync toggle before fetching/syncing lyrics
+  if (data.syncEnabled === false) return;
 
+  // Note: We NEVER gate on activeToken here — lyrics are fetched & displayed even without Discord.
   if (songChanged) {
-    await triggerSongSync(state);
+    triggerSongSync(state).catch((err) =>
+      console.error("[Background] triggerSongSync failed:", err),
+    );
   } else {
-    // Same song, monitor playback state changes
     if (prevSong && prevSong.paused !== state.paused) {
       if (state.paused) {
-        await addLog('info', '⏸️ Playback dijeda.');
+        await addLog("info", "⏸️ Playback dijeda.");
         syncer.stop();
-        await statusClient.clearStatus();
-      } else {
-        await addLog('info', '▶️ Playback dilanjutkan.');
-        syncer.start(state.position);
-      }
-    } else if (state.paused) {
-      // Safe fallback: if both are paused, ensure syncer is stopped and status cleared
-      if (syncer._isRunning) {
-        syncer.stop();
-        await statusClient.clearStatus();
-      }
-    } else if (!state.paused) {
-      // Re-initialize syncer if it was stopped (e.g. background script slept)
-      if (!syncer._isRunning) {
-        const stored = await chrome.storage.local.get(['lyricsState']);
-        if (stored.lyricsState) {
-          if (stored.lyricsState.syncedLyrics) {
-            syncer.loadSyncedLyrics(stored.lyricsState.syncedLyrics);
-            syncer.start(state.position);
-          } else if (stored.lyricsState.plainLyrics) {
-            syncer.loadPlainLyrics(stored.lyricsState.plainLyrics);
-            syncer.start();
-          }
+        if (statusClient.hasToken()) {
+          await statusClient.clearStatus();
         }
       } else {
-        // Sync position to adjust for network/timing drifts
-        syncer.syncPosition(state.position);
+        await addLog("info", "▶️ Playback dilanjutkan.");
       }
     }
+    await ensureLyricsAndSync(state);
   }
 }
 
@@ -294,19 +774,43 @@ async function handleMessage(message, sender) {
   await init();
 
   switch (message.type) {
-    case 'GET_STATE': {
+    case "GET_STATE": {
       const data = await chrome.storage.local.get([
-        'accounts',
-        'activeAccount',
-        'activeToken',
-        'activeUser',
-        'syncEnabled',
-        'currentSong',
-        'lyricsState',
-        'activeLyric',
-        'logs',
-        'settings'
+        "accounts",
+        "activeAccount",
+        "activeToken",
+        "activeUser",
+        "syncEnabled",
+        "currentSong",
+        "lyricsState",
+        "activeLyric",
+        "logs",
+        "settings",
       ]);
+
+      // Self-heal if popup opens while a song is active, sync is enabled, and lyrics were never fetched or SW slept
+      if (data.currentSong && data.syncEnabled !== false) {
+        if (
+          (!data.lyricsState ||
+            data.lyricsState.songKey !== songKey(data.currentSong)) &&
+          inFlightSongKey !== songKey(data.currentSong)
+        ) {
+          triggerSongSync(data.currentSong).catch((err) =>
+            console.error("[Background] GET_STATE auto-sync failed:", err),
+          );
+        } else if (
+          !syncer._isRunning &&
+          !data.currentSong.paused &&
+          data.lyricsState &&
+          !data.lyricsState.loading &&
+          !data.lyricsState.notFound
+        ) {
+          ensureLyricsAndSync(data.currentSong).catch((err) =>
+            console.error("[Background] GET_STATE wake sync failed:", err),
+          );
+        }
+      }
+
       return {
         accounts: data.accounts || {},
         activeAccount: data.activeAccount || null,
@@ -317,25 +821,43 @@ async function handleMessage(message, sender) {
         lyricsState: data.lyricsState || null,
         activeLyric: data.activeLyric || null,
         logs: data.logs || [],
-        settings: { ...DEFAULT_SETTINGS, ...(data.settings || {}) }
+        settings: { ...DEFAULT_SETTINGS, ...(data.settings || {}) },
       };
     }
 
-    case 'ADD_ACCOUNT': {
-      const { name, token } = message;
-      if (!name || !token) return { success: false, error: 'Nama dan token harus diisi.' };
+    case "PING_PLAYER": {
+      const data = await chrome.storage.local.get(["currentSong"]);
+      if (data.currentSong && data.currentSong.tabId) {
+        chrome.tabs
+          .sendMessage(data.currentSong.tabId, { type: "REQUEST_PLAYER_STATE" })
+          .catch(() => {
+            injectContentScriptsToOpenTabs().catch(() => {});
+          });
+      } else {
+        injectContentScriptsToOpenTabs().catch(() => {});
+      }
+      return { success: true };
+    }
 
-      const data = await chrome.storage.local.get(['accounts']);
+    case "ADD_ACCOUNT": {
+      const { name, token } = message;
+      if (!name || !token)
+        return { success: false, error: "Nama dan token harus diisi." };
+
+      const data = await chrome.storage.local.get(["accounts"]);
       const accounts = data.accounts || {};
       accounts[name] = token;
       await chrome.storage.local.set({ accounts });
-      await addLog('info', `Profil akun "${name}" berhasil ditambahkan.`);
+      await addLog("info", `Profil akun "${name}" berhasil ditambahkan.`);
       return { success: true, accounts };
     }
 
-    case 'DELETE_ACCOUNT': {
+    case "DELETE_ACCOUNT": {
       const { name } = message;
-      const data = await chrome.storage.local.get(['accounts', 'activeAccount']);
+      const data = await chrome.storage.local.get([
+        "accounts",
+        "activeAccount",
+      ]);
       const accounts = data.accounts || {};
       delete accounts[name];
 
@@ -346,27 +868,27 @@ async function handleMessage(message, sender) {
       }
 
       await chrome.storage.local.set({ accounts });
-      await addLog('info', `Profil akun "${name}" berhasil dihapus.`);
+      await addLog("info", `Profil akun "${name}" berhasil dihapus.`);
       return { success: true, accounts, disconnected };
     }
 
-    case 'CONNECT_ACCOUNT': {
+    case "CONNECT_ACCOUNT": {
       const { name } = message;
-      const data = await chrome.storage.local.get(['accounts']);
+      const data = await chrome.storage.local.get(["accounts"]);
       const accounts = data.accounts || {};
       const token = accounts[name];
 
-      if (!token) return { success: false, error: 'Token akun tidak ditemukan.' };
+      if (!token)
+        return { success: false, error: "Token akun tidak ditemukan." };
 
-      await addLog('info', `Mencoba menyambungkan ke akun "${name}"...`);
-      
+      await addLog("info", `Mencoba menyambungkan ke akun "${name}"...`);
+
       const testClient = new DiscordStatus();
       testClient.setToken(token);
       const testResult = await testClient.testConnection();
 
       if (testResult.success) {
         statusClient.setToken(token);
-        statusClient._originalStatus = testClient._originalStatus;
         statusClient._connected = true;
 
         await chrome.storage.local.set({
@@ -376,117 +898,257 @@ async function handleMessage(message, sender) {
             username: testResult.user.username,
             globalName: testResult.user.globalName,
             avatar: testResult.user.avatar,
-            id: testResult.user.id
-          }
+            id: testResult.user.id,
+          },
         });
 
-        await addLog('success', `✅ Akun "${name}" tersambung! User: ${testResult.user.globalName || testResult.user.username}`);
+        await addLog(
+          "success",
+          `✅ Akun "${name}" tersambung! User: ${testResult.user.globalName || testResult.user.username}`,
+        );
 
-        // Trigger sync if song was already playing
-        const songData = await chrome.storage.local.get(['currentSong']);
-        if (songData.currentSong && !songData.currentSong.paused) {
-          triggerSongSync(songData.currentSong);
+        // Immediately sync current lyric to Discord if a song is playing (without wiping loaded lyrics)
+        const songData = await chrome.storage.local.get([
+          "currentSong",
+          "lyricsState",
+          "activeLyric",
+          "syncEnabled",
+          "settings",
+        ]);
+        const song = songData.currentSong;
+        if (song && !song.paused && songData.syncEnabled !== false) {
+          const l = songData.lyricsState;
+          const settings = { ...DEFAULT_SETTINGS, ...(songData.settings || {}) };
+          if (l && l.songKey === songKey(song) && !l.loading && !l.notFound) {
+            await ensureLyricsAndSync(song);
+            if (l.instrumental) {
+              statusClient
+                .updateStatus("Instrumental", settings.emoji)
+                .catch(() => {});
+            } else if (
+              songData.activeLyric &&
+              !songData.activeLyric.isIntro &&
+              songData.activeLyric.text
+            ) {
+              const statusText = buildDiscordStatusText(
+                songData.activeLyric,
+                song,
+                settings,
+              );
+              statusClient
+                .updateStatus(statusText, settings.emoji)
+                .catch(() => {});
+            }
+          } else {
+            triggerSongSync(song).catch((err) =>
+              console.error("[Background] triggerSongSync failed:", err),
+            );
+          }
         }
 
         return { success: true, user: testResult.user };
       } else {
-        await addLog('error', `❌ Sambungan gagal ke "${name}": ${testResult.error}`);
+        await addLog(
+          "error",
+          `❌ Sambungan gagal ke "${name}": ${testResult.error}`,
+        );
         return { success: false, error: testResult.error };
       }
     }
 
-    case 'DISCONNECT': {
+    case "DISCONNECT": {
       await disconnectActive();
       return { success: true };
     }
 
-    case 'TOGGLE_SYNC': {
+    case "TOGGLE_SYNC": {
       const { enabled } = message;
       await chrome.storage.local.set({ syncEnabled: enabled });
 
       if (enabled) {
-        await addLog('info', 'Sinkronisasi lirik diaktifkan.');
-        const songData = await chrome.storage.local.get(['currentSong']);
-        if (songData.currentSong && !songData.currentSong.paused) {
-          triggerSongSync(songData.currentSong);
+        await addLog("info", "Sinkronisasi lirik diaktifkan.");
+        const songData = await chrome.storage.local.get(["currentSong"]);
+        if (songData.currentSong) {
+          ensureLyricsAndSync(songData.currentSong).catch((err) =>
+            console.error("[Background] ensureLyricsAndSync failed:", err),
+          );
         }
       } else {
-        await addLog('info', 'Sinkronisasi lirik dimatikan.');
+        await addLog("info", "Sinkronisasi lirik dijeda.");
+        syncGeneration++;
+        inFlightSongKey = null;
         syncer.stop();
-        await statusClient.clearStatus();
+        if (statusClient.hasToken()) {
+          await statusClient.clearStatus();
+        }
       }
       return { success: true };
     }
 
-    case 'CLEAR_LOGS': {
+    case "CLEAR_LOGS": {
       await chrome.storage.local.set({ logs: [] });
       return { success: true };
     }
 
-    case 'UPDATE_SETTINGS': {
+    case "UPDATE_SETTINGS": {
       const { settings } = message;
+      const prevData = await chrome.storage.local.get([
+        "settings",
+        "currentSong",
+        "lyricsState",
+        "activeLyric",
+        "syncEnabled",
+      ]);
+      const prevSettings = { ...DEFAULT_SETTINGS, ...(prevData.settings || {}) };
       const fullSettings = { ...DEFAULT_SETTINGS, ...(settings || {}) };
+
       await chrome.storage.local.set({ settings: fullSettings });
-      if (settings && typeof settings.updateInterval === 'number') {
+      if (settings && typeof settings.updateInterval === "number") {
         statusClient.setMinInterval(settings.updateInterval);
       }
 
       // If current song is from a disabled source, clear it
       let isSourceDisabled = false;
-      const currentData = await chrome.storage.local.get(['currentSong']);
-      if (currentData.currentSong && settings) {
-        const domain = currentData.currentSong.domain || '';
-        if (domain.includes('spotify.com') && fullSettings.sourceSpotify === false) isSourceDisabled = true;
-        if (domain.includes('music.youtube.com') && fullSettings.sourceYoutubeMusic === false) isSourceDisabled = true;
-        if (domain.includes('youtube.com') && !domain.includes('music.youtube.com') && fullSettings.sourceYoutube === false) isSourceDisabled = true;
+      const currentSong = prevData.currentSong;
+      if (currentSong && settings) {
+        const domain = currentSong.domain || "";
+        if (
+          domain.includes("spotify.com") &&
+          fullSettings.sourceSpotify === false
+        )
+          isSourceDisabled = true;
+        if (
+          domain.includes("music.youtube.com") &&
+          fullSettings.sourceYoutubeMusic === false
+        )
+          isSourceDisabled = true;
+        if (
+          domain.includes("youtube.com") &&
+          !domain.includes("music.youtube.com") &&
+          fullSettings.sourceYoutube === false
+        )
+          isSourceDisabled = true;
 
         if (isSourceDisabled) {
-          syncer.stop();
-          await statusClient.clearStatus();
-          await chrome.storage.local.remove(['currentSong', 'lyricsState', 'activeLyric']);
-          chrome.runtime.sendMessage({ type: 'SONG_UPDATED', currentSong: null }).catch(() => {});
-          chrome.runtime.sendMessage({ type: 'LYRICS_LOADED', lyricsState: null }).catch(() => {});
-          await addLog('info', 'Sumber media dinonaktifkan. Sinkronisasi dihentikan.');
+          await clearSongSession();
+          await addLog(
+            "info",
+            "Sumber media dinonaktifkan. Sinkronisasi dihentikan.",
+          );
         }
       }
 
-      // Re-trigger song sync to instantly apply changes (like Romaji toggle)
-      const syncStatus = await chrome.storage.local.get(['syncEnabled']);
-      if (currentData.currentSong && syncStatus.syncEnabled !== false && !isSourceDisabled) {
-        triggerSongSync(currentData.currentSong).catch(err => {
-          console.error('[Background] Error re-triggering sync:', err);
-        });
+      if (
+        currentSong &&
+        prevData.syncEnabled !== false &&
+        !isSourceDisabled
+      ) {
+        const romajiChanged =
+          prevSettings.romajiTranslation !== fullSettings.romajiTranslation;
+        const translationChanged =
+          prevSettings.translationLanguage !==
+            fullSettings.translationLanguage ||
+          prevSettings.translationMode !== fullSettings.translationMode;
+        const missingLyrics =
+          !prevData.lyricsState ||
+          prevData.lyricsState.songKey !== songKey(currentSong);
+
+        if (romajiChanged || translationChanged || missingLyrics) {
+          // Re-process lyrics whenever Romanization or Translation settings changed
+          triggerSongSync(currentSong).catch((err) => {
+            console.error("[Background] Error re-triggering sync:", err);
+          });
+        } else if (!currentSong.paused && statusClient.hasToken()) {
+          // Apply new emoji / showArtist setting immediately on Discord without re-fetching lyrics
+          if (prevData.lyricsState.instrumental) {
+            statusClient
+              .updateStatus("Instrumental", fullSettings.emoji)
+              .catch(() => {});
+          } else if (
+            prevData.activeLyric &&
+            !prevData.activeLyric.isIntro &&
+            prevData.activeLyric.text
+          ) {
+            const statusText = buildDiscordStatusText(
+              prevData.activeLyric,
+              currentSong,
+              fullSettings,
+            );
+            statusClient
+              .updateStatus(statusText, fullSettings.emoji)
+              .catch(() => {});
+          }
+        }
       }
 
-      await addLog('info', 'Pengaturan berhasil diperbarui.');
+      await addLog("info", "Pengaturan berhasil diperbarui.");
       return { success: true };
     }
 
     default:
-      return { error: 'Unknown message type' };
+      return { error: "Unknown message type" };
   }
 }
 
-// Port listener for keepAlive connection
-chrome.runtime.onConnect.addListener((port) => {
-  if (port.name === 'lyric-sync-keepalive') {
-    alivePorts.add(port);
-    port.onDisconnect.addListener(() => {
-      alivePorts.delete(port);
-    });
-  }
-});
-
 // Orchestrate messages
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.type === 'PLAYER_STATE') {
+  if (message.type === "PIP_STATE_CHANGED") {
+    return false;
+  }
+
+  if (message.type === "PLAYER_STATE") {
+    lastPlayerPing = Date.now();
     if (sender.tab) {
       message.state.tabId = sender.tab.id;
     }
     handlePlayerState(message.state).catch((err) => {
-      console.error('[Background] Error handling player state:', err);
+      console.error("[Background] Error handling player state:", err);
     });
     return false; // Synchronous
+  }
+
+  if (message.type === "PLAYER_CLOSED" || message.type === "PLAYER_STOPPED") {
+    const senderTabId = sender.tab ? sender.tab.id : null;
+    const isClosed = message.type === "PLAYER_CLOSED";
+    playerQueue = playerQueue
+      .then(async () => {
+        const data = await chrome.storage.local.get(["currentSong"]);
+        if (!data.currentSong) return;
+        if (
+          senderTabId &&
+          data.currentSong.tabId &&
+          data.currentSong.tabId !== senderTabId
+        ) {
+          return; // Ignore close/stop events from non-owning tabs
+        }
+        console.log(
+          `[Background] ${message.type} received for active player tab.`,
+        );
+        syncGeneration++;
+        inFlightSongKey = null;
+        syncer.stop();
+        if (statusClient.hasToken()) {
+          await statusClient.clearStatus(isClosed);
+        }
+        await chrome.storage.local.remove([
+          "currentSong",
+          "lyricsState",
+          "activeLyric",
+        ]);
+        chrome.runtime
+          .sendMessage({ type: "SONG_UPDATED", currentSong: null })
+          .catch(() => {});
+        chrome.runtime
+          .sendMessage({ type: "LYRICS_LOADED", lyricsState: null })
+          .catch(() => {});
+        chrome.runtime
+          .sendMessage({ type: "LYRIC_CHANGED", activeLyric: null })
+          .catch(() => {});
+      })
+      .catch((err) => {
+        console.error("[Background] Error handling player close/stop:", err);
+      });
+    return false;
   }
 
   // Handle popup messages asynchronously
@@ -496,38 +1158,83 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 // Clear connection / status when playing tab is closed
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const data = await chrome.storage.local.get(['currentSong']);
+  const data = await chrome.storage.local.get(["currentSong"]);
   if (data.currentSong && data.currentSong.tabId === tabId) {
-    await addLog('info', 'Tab pemutar musik ditutup.');
-    syncer.stop();
-    await statusClient.clearStatus();
-    await chrome.storage.local.remove(['currentSong', 'lyricsState', 'activeLyric']);
-    chrome.runtime.sendMessage({ type: 'SONG_UPDATED', currentSong: null }).catch(() => {});
-    chrome.runtime.sendMessage({ type: 'LYRICS_LOADED', lyricsState: null }).catch(() => {});
+    await addLog("info", "Tab pemutar musik ditutup.");
+    await clearSongSession();
+  }
+});
+
+// Clear connection / status when playing tab navigates to a non-music URL
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.url) {
+    const data = await chrome.storage.local.get(["currentSong"]);
+    if (data.currentSong && data.currentSong.tabId === tabId) {
+      const isMediaUrl =
+        changeInfo.url.includes("spotify.com") ||
+        changeInfo.url.includes("music.youtube.com") ||
+        changeInfo.url.includes("youtube.com");
+      if (!isMediaUrl) {
+        await addLog("info", "Tab berpindah halaman (bukan pemutar musik).");
+        await clearSongSession();
+      }
+    }
+  }
+});
+
+// Clear Discord status when extension is disabled, suspended, or reloaded
+chrome.runtime.onSuspend.addListener(() => {
+  console.log(
+    "[Background] Extension suspending or reloading. Clearing Discord status.",
+  );
+  syncer.stop();
+  if (statusClient.hasToken()) {
+    statusClient.clearStatus(true);
   }
 });
 
 // Clear sessions on browser startup (Reset active token on close)
 chrome.runtime.onStartup.addListener(async () => {
-  console.log('[Background] Browser started. Checking resetSessionOnClose setting.');
-  const data = await chrome.storage.local.get(['settings']);
+  console.log(
+    "[Background] Browser started. Checking resetSessionOnClose setting.",
+  );
+  const data = await chrome.storage.local.get(["settings"]);
   const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
   if (settings.resetSessionOnClose) {
-    await chrome.storage.local.remove(['activeToken', 'activeAccount', 'activeUser', 'currentSong', 'lyricsState', 'activeLyric']);
-    await addLog('info', 'Aplikasi dimulai. Sesi sebelumnya telah di-reset (Pengaturan Reset Sesi Aktif).');
+    await chrome.storage.local.remove([
+      "activeToken",
+      "activeAccount",
+      "activeUser",
+      "currentSong",
+      "lyricsState",
+      "activeLyric",
+    ]);
+    await addLog(
+      "info",
+      "Aplikasi dimulai. Sesi sebelumnya telah di-reset (Pengaturan Reset Sesi Aktif).",
+    );
   } else {
-    await addLog('info', 'Aplikasi dimulai. Sesi sebelumnya dipertahankan.');
+    await addLog("info", "Aplikasi dimulai. Sesi sebelumnya dipertahankan.");
   }
+  injectContentScriptsToOpenTabs().catch(() => {});
 });
 
-// Clear sessions on extension install / update
+// Clear sessions on extension install / update and inject content scripts into open media tabs
 chrome.runtime.onInstalled.addListener(async (details) => {
-  if (details.reason === 'install' || details.reason === 'update') {
-    const data = await chrome.storage.local.get(['settings']);
+  if (details.reason === "install" || details.reason === "update") {
+    const data = await chrome.storage.local.get(["settings"]);
     const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
     if (settings.resetSessionOnClose) {
-      await chrome.storage.local.remove(['activeToken', 'activeAccount', 'activeUser', 'currentSong', 'lyricsState', 'activeLyric']);
-      await addLog('info', 'Ekstensi dipasang/diperbarui. Sesi di-reset.');
+      await chrome.storage.local.remove([
+        "activeToken",
+        "activeAccount",
+        "activeUser",
+        "currentSong",
+        "lyricsState",
+        "activeLyric",
+      ]);
+      await addLog("info", "Ekstensi dipasang/diperbarui. Sesi di-reset.");
     }
   }
+  injectContentScriptsToOpenTabs().catch(() => {});
 });

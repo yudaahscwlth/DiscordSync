@@ -3,6 +3,79 @@
 let currentSyncEnabled = true;
 let activeAccountName = null;
 let activeToken = null;
+let latestSong = null;
+let latestLyricsState = null;
+let latestActiveLyric = null;
+let isPipActive = false;
+
+// Parse LRC string into [{ time, text }] on the fly if timedLines wasn't cached yet
+function parseTimedLinesFromLRC(lrcText) {
+  if (!lrcText || typeof lrcText !== 'string') return [];
+  const lines = [];
+  const tagRegex = /\[(\d{1,2}):(\d{2})(?:[\.:](\d{1,3}))?\]/g;
+  for (const rawLine of lrcText.split('\n')) {
+    const matches = [...rawLine.matchAll(tagRegex)];
+    if (matches.length === 0) continue;
+    const text = rawLine.replace(tagRegex, '').trim();
+    if (!text) continue;
+    for (const m of matches) {
+      const min = parseInt(m[1], 10);
+      const sec = parseInt(m[2], 10);
+      let ms = 0;
+      if (m[3]) {
+        ms = parseInt(m[3], 10);
+        if (m[3].length === 1) ms *= 100;
+        else if (m[3].length === 2) ms *= 10;
+      }
+      lines.push({ time: (min * 60 + sec) * 1000 + ms, text });
+    }
+  }
+  lines.sort((a, b) => a.time - b.time);
+  return lines;
+}
+
+// Compute live active lyric at the exact current playback millisecond for zero-lag UI
+function computeLiveSyncedLyric(song, lyricsState) {
+  if (!song || !lyricsState || !lyricsState.syncedLyrics) return null;
+  if (!lyricsState.timedLines || lyricsState.timedLines.length === 0) {
+    lyricsState.timedLines = parseTimedLinesFromLRC(lyricsState.syncedLyrics);
+  }
+  const timed = lyricsState.timedLines;
+  if (!timed || timed.length === 0) return null;
+
+  const basePos = Number.isFinite(song.position) ? song.position : 0;
+  const elapsed = song.paused ? 0 : Math.max(0, Date.now() - (song.receivedAt || Date.now()));
+  const currentPosMs = basePos + elapsed;
+
+  let idx = -1;
+  for (let i = 0; i < timed.length; i++) {
+    if (timed[i].time <= currentPosMs) {
+      idx = i;
+    } else {
+      break;
+    }
+  }
+
+  if (idx === -1) {
+    return {
+      text: '♪ (Intro / Musik) ♪',
+      translation: '',
+      index: -1,
+      total: timed.length,
+      isSynced: true,
+      isIntro: true
+    };
+  }
+
+  return {
+    text: timed[idx].text,
+    translation: timed[idx].translation || '',
+    index: idx,
+    total: timed.length,
+    isSynced: true,
+    isIntro: false
+  };
+}
 
 // Tab switcher
 document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -31,7 +104,7 @@ toggleEye.addEventListener('click', () => {
   }
 });
 
-// Guide Box Toggle
+// Guide Box Toggle & Copy Snippet
 const guideBox = document.getElementById('token-guide-box');
 document.getElementById('link-token-instructions').addEventListener('click', (e) => {
   e.preventDefault();
@@ -41,6 +114,35 @@ document.getElementById('link-token-instructions').addEventListener('click', (e)
 document.getElementById('btn-close-guide').addEventListener('click', () => {
   guideBox.style.display = 'none';
 });
+const copySnippetBtn = document.getElementById('btn-copy-token-code');
+if (copySnippetBtn) {
+  copySnippetBtn.addEventListener('click', async () => {
+    const codeEl = document.getElementById('token-console-snippet');
+    const labelEl = document.getElementById('copy-token-code-label');
+    if (!codeEl) return;
+    const text = codeEl.textContent.trim();
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch (_) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      copied = document.execCommand('copy');
+      ta.remove();
+    }
+    if (copied) {
+      copySnippetBtn.classList.add('copied');
+      if (labelEl) labelEl.textContent = 'Tersalin!';
+      setTimeout(() => {
+        copySnippetBtn.classList.remove('copied');
+        if (labelEl) labelEl.textContent = 'Salin Kode';
+      }, 1500);
+    }
+  });
+}
 
 // Render Log List
 function renderLogs(logs) {
@@ -135,36 +237,37 @@ function renderSavedProfiles(accounts, activeAccount) {
 // Render Active Profile Display
 function renderActiveProfile(activeAccount, activeUser) {
   const details = document.getElementById('active-profile-details');
+  const avatarPlaceholder = details.querySelector('.profile-avatar-placeholder');
+  const nameEl = details.querySelector('.profile-name');
+  const statusEl = details.querySelector('.profile-status');
   const disconnectBtn = document.getElementById('btn-disconnect');
-  
+
   if (activeAccount && activeUser) {
-    let avatarHtml = `<div class="profile-avatar-placeholder"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M230.92,212c-15.23-26.33-38.7-45.21-66.09-54.16a72,72,0,1,0-73.66,0C63.78,166.78,40.31,185.66,25.08,212a8,8,0,1,0,13.85,8c18.84-32.56,52.14-52,89.07-52s70.23,19.44,89.07,52a8,8,0,1,0,13.85-8ZM72,96a56,56,0,1,1,56,56A56.06,56.06,0,0,1,72,96Z"/></svg></div>`;
+    avatarPlaceholder.innerHTML = '';
     if (activeUser.avatar) {
-      const avatarUrl = `https://cdn.discordapp.com/avatars/${activeUser.id}/${activeUser.avatar}.png?size=256`;
-      avatarHtml = `<div class="profile-avatar-placeholder"><img src="${avatarUrl}" class="profile-avatar" onerror="this.src='https://cdn.discordapp.com/embed/avatars/0.png';"></div>`;
+      const img = document.createElement('img');
+      img.src = `https://cdn.discordapp.com/avatars/${activeUser.id}/${activeUser.avatar}.png?size=256`;
+      img.className = 'profile-avatar';
+      img.addEventListener('error', () => {
+        img.src = 'https://cdn.discordapp.com/embed/avatars/0.png';
+      }, { once: true });
+      avatarPlaceholder.appendChild(img);
+    } else {
+      avatarPlaceholder.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M230.92,212c-15.23-26.33-38.7-45.21-66.09-54.16a72,72,0,1,0-73.66,0C63.78,166.78,40.31,185.66,25.08,212a8,8,0,1,0,13.85,8c18.84-32.56,52.14-52,89.07-52s70.23,19.44,89.07,52a8,8,0,1,0,13.85-8ZM72,96a56,56,0,1,1,56,56A56.06,56.06,0,0,1,72,96Z"/></svg>';
     }
-    
-    details.innerHTML = `
-      ${avatarHtml}
-      <div class="profile-text">
-        <span class="profile-name">${activeUser.globalName || activeUser.username}</span>
-        <span class="profile-status">Profil: ${activeAccount}</span>
-      </div>
-    `;
-    disconnectBtn.style.display = 'block';
-    
+
+    nameEl.textContent = activeUser.globalName || activeUser.username;
+    statusEl.textContent = `Profil: ${activeAccount}`;
+    if (disconnectBtn) disconnectBtn.style.display = 'block';
+
     // Set Discord status indicator to online
     setIndicator('discord', true);
   } else {
-    details.innerHTML = `
-      <div class="profile-avatar-placeholder"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></div>
-      <div class="profile-text">
-        <span class="profile-name">Belum Terhubung</span>
-        <span class="profile-status">Hubungkan token Discord untuk memulai</span>
-      </div>
-    `;
-    disconnectBtn.style.display = 'none';
-    
+    avatarPlaceholder.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg>';
+    nameEl.textContent = 'Belum Terhubung';
+    statusEl.textContent = 'Hubungkan token Discord untuk memulai';
+    if (disconnectBtn) disconnectBtn.style.display = 'none';
+
     // Set Discord status indicator to offline
     setIndicator('discord', false);
   }
@@ -191,6 +294,7 @@ function updateNowPlaying(song) {
   const artist = document.getElementById('track-artist');
   const source = document.getElementById('track-source-label');
   const toggleBtn = document.getElementById('btn-toggle-sync-active');
+  const pinBtn = document.getElementById('btn-pin-lyrics');
 
   if (song && song.title) {
     title.textContent = song.title;
@@ -205,9 +309,11 @@ function updateNowPlaying(song) {
       setIndicator('media', true);
     }
     
-    // Enable/disable sync controls based on Discord active connection
-    toggleBtn.disabled = !activeToken;
+    // Enable sync & pin controls whenever a track is detected
+    toggleBtn.disabled = false;
+    if (pinBtn) pinBtn.disabled = !song.tabId;
     updateSyncButtonState();
+    refreshPipStatus(song.tabId);
   } else {
     title.textContent = 'Tidak ada musik terdeteksi';
     artist.textContent = 'Putar lagu di Spotify Web, YT Music, atau YouTube';
@@ -215,7 +321,43 @@ function updateNowPlaying(song) {
     vinyl.classList.remove('playing');
     setIndicator('media', false);
     toggleBtn.disabled = true;
+    isPipActive = false;
+    if (pinBtn) pinBtn.disabled = true;
+    updatePinButtonState();
   }
+}
+
+// Update Pin Lyrics Button label and active state
+function updatePinButtonState() {
+  const pinBtn = document.getElementById('btn-pin-lyrics');
+  const labelEl = document.getElementById('pin-lyrics-label');
+  if (!pinBtn || !labelEl) return;
+
+  if (isPipActive) {
+    pinBtn.classList.add('pinned');
+    labelEl.textContent = 'Unpin';
+    pinBtn.title = 'Tutup jendela lirik mengambang';
+  } else {
+    pinBtn.classList.remove('pinned');
+    labelEl.textContent = 'Pin';
+    pinBtn.title = 'Sematkan lirik mengambang di atas aplikasi lain (Always on Top)';
+  }
+}
+
+function refreshPipStatus(tabId) {
+  if (!tabId) {
+    isPipActive = false;
+    updatePinButtonState();
+    return;
+  }
+  chrome.tabs.sendMessage(tabId, { type: 'GET_PIP_STATUS' }, (res) => {
+    if (chrome.runtime.lastError || !res) {
+      isPipActive = false;
+    } else {
+      isPipActive = !!res.active;
+    }
+    updatePinButtonState();
+  });
 }
 
 // Update Sync Button label and styling
@@ -234,19 +376,63 @@ function updateSyncButtonState() {
 function updateLyricsUI(activeLyric, lyricsState) {
   const prevEl = document.getElementById('lyric-prev');
   const currentEl = document.getElementById('lyric-current');
+  const transEl = document.getElementById('lyric-translation');
   const nextEl = document.getElementById('lyric-next');
   const badge = document.getElementById('lyrics-sync-type');
+  const syncLabel = document.getElementById('discord-sync-label');
   const preview = document.getElementById('discord-status-preview');
 
-  let emoji = document.getElementById('setting-emoji').value || '🎵';
+  if (transEl) transEl.textContent = '';
+
+  let emoji = document.getElementById('setting-emoji').value;
   if (emoji === 'custom') {
-    emoji = document.getElementById('setting-emoji-custom').value.trim() || '🎵';
+    emoji = document.getElementById('setting-emoji-custom').value.trim();
   }
+  const emojiPrefix = emoji ? `${emoji} ` : '';
   const showArtist = document.getElementById('setting-show-artist').checked;
+  const translationLang = document.getElementById('setting-translation-lang')?.value || 'off';
+  const translationMode = document.getElementById('setting-translation-mode')?.value || 'bilingual';
   const songArtist = document.getElementById('track-artist').textContent;
   const songTitle = document.getElementById('track-title').textContent;
+  const hasSong = songTitle && songTitle !== 'Tidak ada musik terdeteksi';
+
+  if (syncLabel) {
+    if (!currentSyncEnabled) {
+      syncLabel.textContent = 'SINKRONISASI DIJEDA';
+    } else if (activeToken) {
+      syncLabel.textContent = 'SYNCING TO DISCORD';
+    } else {
+      syncLabel.textContent = 'PRATINJAU STATUS (DISCORD OFFLINE)';
+    }
+  }
 
   if (lyricsState) {
+    if (lyricsState.loading) {
+      badge.textContent = 'Mencari...';
+      badge.className = 'badge';
+
+      prevEl.textContent = '...';
+      currentEl.textContent = 'Mencari lirik lagu...';
+      nextEl.textContent = '...';
+      preview.textContent = !currentSyncEnabled
+        ? 'Sinkronisasi dijeda'
+        : `${emojiPrefix}Mengambil lirik...`;
+      return;
+    }
+
+    if (lyricsState.notFound) {
+      badge.textContent = 'Tidak Ditemukan';
+      badge.className = 'badge';
+
+      prevEl.textContent = '...';
+      currentEl.textContent = 'Lirik tidak tersedia untuk lagu ini';
+      nextEl.textContent = '...';
+      preview.textContent = !currentSyncEnabled
+        ? 'Sinkronisasi dijeda'
+        : `${emojiPrefix}Lirik tidak ditemukan`;
+      return;
+    }
+
     if (lyricsState.instrumental) {
       badge.textContent = 'Instrumental';
       badge.className = 'badge synced';
@@ -254,7 +440,7 @@ function updateLyricsUI(activeLyric, lyricsState) {
       prevEl.textContent = '...';
       currentEl.textContent = '[Lagu Instrumental - Tanpa Lirik]';
       nextEl.textContent = '...';
-      preview.textContent = `${emoji} Instrumental`;
+      preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}Instrumental`;
       return;
     }
 
@@ -263,34 +449,72 @@ function updateLyricsUI(activeLyric, lyricsState) {
     badge.className = `badge ${isSynced ? 'synced' : ''}`;
 
     if (activeLyric && lyricsState.allLines && lyricsState.allLines.length > 0) {
-      const { index, text, total } = activeLyric;
+      const { index, text, total, isIntro } = activeLyric;
+      if (isIntro || index === -1) {
+        currentEl.textContent = '♪ (Intro / Musik) ♪';
+        prevEl.textContent = '...';
+        nextEl.textContent = lyricsState.allLines[0] || '...';
+        preview.textContent = !currentSyncEnabled
+          ? 'Sinkronisasi dijeda'
+          : (activeToken ? 'Menunggu bait pertama (status bersih)' : `${emojiPrefix}Menunggu bait pertama...`);
+        return;
+      }
+
+      const activeTrans =
+        activeLyric.translation ||
+        (lyricsState.translatedLines && lyricsState.translatedLines[index]) ||
+        '';
+
       currentEl.textContent = text;
+      if (transEl) transEl.textContent = activeTrans;
       prevEl.textContent = index > 0 ? lyricsState.allLines[index - 1] : '...';
       nextEl.textContent = index < total - 1 ? lyricsState.allLines[index + 1] : '...';
       
-      let previewText = text;
-      if (showArtist && songTitle !== 'Tidak ada musik terdeteksi' && songArtist && songArtist !== 'Unknown Artist' && songArtist !== 'Putar lagu di Spotify Web, YT Music, atau YouTube') {
-        previewText = `${text} - ${songArtist}`;
+      if (!currentSyncEnabled) {
+        preview.textContent = 'Sinkronisasi dijeda';
+        return;
       }
-      preview.textContent = `${emoji} ${previewText}`;
+
+      let previewText = text;
+      if (translationLang !== 'off' && translationMode === 'bilingual' && activeTrans) {
+        previewText = `${text} (${activeTrans})`;
+      }
+      if (showArtist && hasSong && songArtist && songArtist !== 'Unknown Artist' && songArtist !== 'Putar lagu di Spotify Web, YT Music, atau YouTube') {
+        const withArtist = `${previewText} - ${songArtist}`;
+        if (withArtist.length <= 128 || previewText.length > 120) {
+          previewText = withArtist;
+        }
+      }
+      preview.textContent = `${emojiPrefix}${previewText}`;
+    } else if (lyricsState.allLines && lyricsState.allLines.length > 0) {
+      // Lyrics loaded, show first line while waiting for playback timestamp
+      prevEl.textContent = '...';
+      currentEl.textContent = lyricsState.allLines[0];
+      if (transEl) {
+        transEl.textContent = (lyricsState.translatedLines && lyricsState.translatedLines[0]) || '';
+      }
+      nextEl.textContent = lyricsState.allLines[1] || '...';
+      preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}${lyricsState.allLines[0]}`;
     } else {
       prevEl.textContent = '...';
       currentEl.textContent = 'Mempersiapkan sinkronisasi...';
       nextEl.textContent = '...';
-      preview.textContent = `${emoji} Menyinkronkan...`;
+      preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}Menyinkronkan...`;
     }
   } else {
-    badge.textContent = 'Tidak Ada';
+    badge.textContent = hasSong ? (currentSyncEnabled ? 'Memuat...' : 'Dijeda') : 'Tidak Ada';
     badge.className = 'badge';
     
     prevEl.textContent = '...';
-    currentEl.textContent = 'Lirik akan muncul di sini saat lagu diputar';
+    currentEl.textContent = hasSong
+      ? (currentSyncEnabled ? 'Mempersiapkan lirik lagu...' : 'Sinkronisasi lirik sedang dijeda')
+      : 'Lirik akan muncul di sini saat lagu diputar';
     nextEl.textContent = '...';
     
-    if (songTitle !== 'Tidak ada musik terdeteksi') {
-      preview.textContent = `${emoji} Lirik tidak ditemukan`;
+    if (hasSong) {
+      preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}Menyiapkan sinkronisasi...`;
     } else {
-      preview.textContent = `${emoji} Menunggu musik...`;
+      preview.textContent = `${emojiPrefix}Menunggu musik...`;
     }
   }
 }
@@ -316,11 +540,14 @@ async function loadState() {
     document.getElementById('setting-show-artist').checked = settings.showArtist;
     document.getElementById('setting-session-reset').checked = settings.resetSessionOnClose !== false;
     document.getElementById('setting-romaji-toggle').checked = settings.romajiTranslation !== false;
+    document.getElementById('setting-translation-lang').value = settings.translationLanguage || 'off';
+    document.getElementById('setting-translation-mode').value = settings.translationMode || 'bilingual';
+    updateTranslationModeVisibility();
     // Load emoji settings
-    const currentEmoji = settings.emoji;
+    const currentEmoji = settings.emoji ?? '🎵';
     const select = document.getElementById('setting-emoji');
     const customInput = document.getElementById('setting-emoji-custom');
-    const predefinedOptions = ['🎵', '🎶', '🎤', '🎧', '💜', '✨'];
+    const predefinedOptions = ['', '🎵', '🎶', '🎤', '🎧', '💿', '✨'];
     if (predefinedOptions.includes(currentEmoji)) {
       select.value = currentEmoji;
       customInput.style.display = 'none';
@@ -336,19 +563,25 @@ async function loadState() {
     document.getElementById('setting-source-ytmusic').checked = settings.sourceYoutubeMusic;
     document.getElementById('setting-source-youtube').checked = settings.sourceYoutube;
 
+    latestSong = response.currentSong || null;
+    latestLyricsState = response.lyricsState || null;
+    latestActiveLyric = response.activeLyric || null;
+
+    if (latestSong && latestLyricsState && latestLyricsState.syncedLyrics) {
+      const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
+      if (liveLyric) latestActiveLyric = liveLyric;
+    }
+
     renderSavedProfiles(response.accounts, response.activeAccount);
     renderActiveProfile(response.activeAccount, response.activeUser);
-    updateNowPlaying(response.currentSong);
-    updateLyricsUI(response.activeLyric, response.lyricsState);
+    updateNowPlaying(latestSong);
+    updateLyricsUI(latestActiveLyric, latestLyricsState);
     renderLogs(response.logs);
   });
 }
 
 // Send connection request
 async function connectAccount(name) {
-  const btn = document.querySelector(`.connect-action-btn`);
-  const originalText = btn.textContent;
-  
   // Set connecting status visually
   document.querySelectorAll('.connect-action-btn').forEach(b => b.disabled = true);
   
@@ -456,6 +689,7 @@ document.getElementById('btn-toggle-sync-active').addEventListener('click', () =
       currentSyncEnabled = newEnabled;
       document.getElementById('setting-sync-toggle').checked = newEnabled;
       updateSyncButtonState();
+      loadState();
     }
   });
 });
@@ -467,9 +701,17 @@ document.getElementById('setting-sync-toggle').addEventListener('change', (e) =>
     if (response && response.success) {
       currentSyncEnabled = enabled;
       updateSyncButtonState();
+      loadState();
     }
   });
 });
+
+function updateTranslationModeVisibility() {
+  const langSelect = document.getElementById('setting-translation-lang');
+  const modeRow = document.getElementById('row-translation-mode');
+  if (!langSelect || !modeRow) return;
+  modeRow.style.display = langSelect.value !== 'off' ? 'flex' : 'none';
+}
 
 // Save settings to background helper
 function saveSettings() {
@@ -477,9 +719,11 @@ function saveSettings() {
   const showArtist = document.getElementById('setting-show-artist').checked;
   const resetSessionOnClose = document.getElementById('setting-session-reset').checked;
   const romajiTranslation = document.getElementById('setting-romaji-toggle').checked;
+  const translationLanguage = document.getElementById('setting-translation-lang').value || 'off';
+  const translationMode = document.getElementById('setting-translation-mode').value || 'bilingual';
   let emoji = document.getElementById('setting-emoji').value;
   if (emoji === 'custom') {
-    emoji = document.getElementById('setting-emoji-custom').value.trim() || '🎵';
+    emoji = document.getElementById('setting-emoji-custom').value.trim();
   }
   const sourceSpotify = document.getElementById('setting-source-spotify').checked;
   const sourceYoutubeMusic = document.getElementById('setting-source-ytmusic').checked;
@@ -490,6 +734,8 @@ function saveSettings() {
     showArtist, 
     resetSessionOnClose,
     romajiTranslation,
+    translationLanguage,
+    translationMode,
     emoji,
     sourceSpotify,
     sourceYoutubeMusic,
@@ -503,7 +749,14 @@ function saveSettings() {
       // Refresh the lyrics UI to update status preview instantly
       chrome.runtime.sendMessage({ type: 'GET_STATE' }, (response) => {
         if (response) {
-          updateLyricsUI(response.activeLyric, response.lyricsState);
+          latestSong = response.currentSong || null;
+          latestLyricsState = response.lyricsState || null;
+          latestActiveLyric = response.activeLyric || null;
+          if (latestSong && latestLyricsState && latestLyricsState.syncedLyrics) {
+            const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
+            if (liveLyric) latestActiveLyric = liveLyric;
+          }
+          updateLyricsUI(latestActiveLyric, latestLyricsState);
         }
       });
     }
@@ -515,6 +768,11 @@ document.getElementById('setting-interval').addEventListener('change', saveSetti
 document.getElementById('setting-show-artist').addEventListener('change', saveSettings);
 document.getElementById('setting-session-reset').addEventListener('change', saveSettings);
 document.getElementById('setting-romaji-toggle').addEventListener('change', saveSettings);
+document.getElementById('setting-translation-lang').addEventListener('change', () => {
+  updateTranslationModeVisibility();
+  saveSettings();
+});
+document.getElementById('setting-translation-mode').addEventListener('change', saveSettings);
 document.getElementById('setting-emoji').addEventListener('change', (e) => {
   const customInput = document.getElementById('setting-emoji-custom');
   if (e.target.value === 'custom') {
@@ -531,6 +789,65 @@ document.getElementById('setting-source-spotify').addEventListener('change', sav
 document.getElementById('setting-source-ytmusic').addEventListener('change', saveSettings);
 document.getElementById('setting-source-youtube').addEventListener('change', saveSettings);
 
+// Pin / Unpin Always-on-Top Floating Lyrics Box
+const pinLyricsBtn = document.getElementById('btn-pin-lyrics');
+if (pinLyricsBtn) {
+  pinLyricsBtn.addEventListener('click', () => {
+    const tabId = latestSong && latestSong.tabId ? latestSong.tabId : null;
+    if (!tabId) return;
+
+    if (isPipActive) {
+      chrome.tabs.sendMessage(tabId, { type: 'CLOSE_PIP_LYRICS' }, () => {
+        void chrome.runtime.lastError;
+        isPipActive = false;
+        updatePinButtonState();
+      });
+      return;
+    }
+
+    const handleOpenResult = async (res) => {
+      if (res && res.success) {
+        isPipActive = true;
+        updatePinButtonState();
+        window.close();
+        return;
+      }
+      if (res && res.needsGesture) {
+        try {
+          const tab = await chrome.tabs.update(tabId, { active: true });
+          if (tab && tab.windowId) {
+            await chrome.windows.update(tab.windowId, { focused: true });
+          }
+        } catch (_) {}
+        window.close();
+        return;
+      }
+      if (res && res.error) {
+        alert(res.error);
+      }
+    };
+
+    chrome.tabs.sendMessage(tabId, { type: 'OPEN_PIP_LYRICS' }, async (res) => {
+      if (chrome.runtime.lastError) {
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId },
+            files: ['content.js']
+          });
+          chrome.tabs.sendMessage(tabId, { type: 'OPEN_PIP_LYRICS' }, (retryRes) => {
+            void chrome.runtime.lastError;
+            handleOpenResult(retryRes);
+          });
+        } catch (err) {
+          console.error('Failed to inject content script for PiP:', err);
+        }
+        return;
+      }
+      handleOpenResult(res);
+    });
+  });
+}
+
 // Clear logs console
 document.getElementById('btn-clear-logs').addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'CLEAR_LOGS' }, (response) => {
@@ -546,27 +863,81 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     case 'LOGS_UPDATED':
       renderLogs(message.logs);
       break;
+    case 'PIP_STATE_CHANGED':
+      isPipActive = !!message.active;
+      updatePinButtonState();
+      break;
     case 'SONG_UPDATED':
-      updateNowPlaying(message.currentSong);
+      latestSong = message.currentSong || null;
+      updateNowPlaying(latestSong);
+      if (!message.currentSong || message.songChanged) {
+        chrome.runtime.sendMessage({ type: 'GET_STATE' }, (response) => {
+          if (response) {
+            latestSong = response.currentSong || null;
+            latestLyricsState = response.lyricsState || null;
+            latestActiveLyric = response.activeLyric || null;
+            if (latestSong && latestLyricsState && latestLyricsState.syncedLyrics) {
+              const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
+              if (liveLyric) latestActiveLyric = liveLyric;
+            }
+            updateLyricsUI(latestActiveLyric, latestLyricsState);
+          }
+        });
+      } else if (latestSong && latestLyricsState && latestLyricsState.syncedLyrics) {
+        const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
+        if (liveLyric) {
+          latestActiveLyric = liveLyric;
+          updateLyricsUI(latestActiveLyric, latestLyricsState);
+        }
+      }
       break;
     case 'LYRICS_LOADED':
-      // Get state to get current active lyric alongside lyricsState
-      chrome.runtime.sendMessage({ type: 'GET_STATE' }, (response) => {
-        if (response) {
-          updateLyricsUI(response.activeLyric, response.lyricsState);
-        }
-      });
+      latestLyricsState = message.lyricsState || null;
+      if (latestSong && latestLyricsState && latestLyricsState.syncedLyrics) {
+        latestActiveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
+      }
+      updateLyricsUI(latestActiveLyric, latestLyricsState);
       break;
     case 'LYRIC_CHANGED':
-      // Get state to fetch full lyricsState config
-      chrome.runtime.sendMessage({ type: 'GET_STATE' }, (response) => {
-        if (response) {
-          updateLyricsUI(message.activeLyric, response.lyricsState);
-        }
-      });
+      latestActiveLyric = message.activeLyric || null;
+      if (!latestLyricsState) {
+        chrome.runtime.sendMessage({ type: 'GET_STATE' }, (response) => {
+          if (response) {
+            latestSong = response.currentSong || null;
+            latestLyricsState = response.lyricsState || null;
+            latestActiveLyric = response.activeLyric || null;
+            if (latestSong && latestLyricsState && latestLyricsState.syncedLyrics) {
+              const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
+              if (liveLyric) latestActiveLyric = liveLyric;
+            }
+            updateLyricsUI(latestActiveLyric, latestLyricsState);
+          }
+        });
+      } else {
+        updateLyricsUI(latestActiveLyric, latestLyricsState);
+      }
       break;
   }
 });
 
-// Load initial state on open
-document.addEventListener('DOMContentLoaded', loadState);
+// Smooth 150ms foreground ticker so synced lyrics advance on the exact millisecond while Popup is open
+setInterval(() => {
+  if (!currentSyncEnabled || !latestSong || latestSong.paused) return;
+  if (!latestLyricsState || !latestLyricsState.syncedLyrics) return;
+
+  const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
+  if (!liveLyric) return;
+
+  if (!latestActiveLyric || latestActiveLyric.index !== liveLyric.index || latestActiveLyric.text !== liveLyric.text) {
+    latestActiveLyric = liveLyric;
+    updateLyricsUI(latestActiveLyric, latestLyricsState);
+  }
+}, 150);
+
+// Request immediate fresh player position & load initial state on open
+document.addEventListener('DOMContentLoaded', () => {
+  chrome.runtime.sendMessage({ type: 'PING_PLAYER' }, () => {
+    void chrome.runtime.lastError;
+  });
+  loadState();
+});

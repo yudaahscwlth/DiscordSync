@@ -6,12 +6,16 @@
   "permissions": [
     "storage",
     "tabs",
-    "activeTab"
+    "activeTab",
+    "scripting"
   ],
   "host_permissions": [
     "https://discord.com/*",
     "https://lrclib.net/*",
-    "https://translate.googleapis.com/*"
+    "https://translate.googleapis.com/*",
+    "*://*.youtube.com/*",
+    "*://music.youtube.com/*",
+    "*://open.spotify.com/*"
   ],
   "background": {
     "service_worker": "background.js",

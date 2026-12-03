@@ -1,189 +1,1259 @@
 /**
  * Lyric Sync Content Script
- * Detects song playback and sends state to background service worker.
+ * - Detects song playback accurately across YouTube Music, Spotify Web, and YouTube
+ * - Hosts the Modern Free-Resizable Always-On-Top Synced Lyrics Window (Document Picture-in-Picture)
+ *   with zero inner box/header clutter, zero video-control overlays, and 4-way independent resize
  */
 
-// Track the state we last sent to the background to avoid redundant messages
-let lastState = {
-  title: '',
-  artist: '',
-  position: 0,
-  duration: 0,
-  paused: true,
-  timestamp: 0
-};
+(() => {
+  // Clean up any previous instance if re-injected after extension reload
+  if (typeof window.__lyricSyncCleanup === 'function') {
+    try {
+      window.__lyricSyncCleanup();
+    } catch (_) {}
+  }
 
-// Find the active HTML5 video or audio element
-function getMediaElement() {
-  const elements = Array.from(document.querySelectorAll('video, audio'));
-  
-  // Return the one that is currently playing if possible
-  const playing = elements.find(el => !el.paused && el.currentTime > 0);
-  if (playing) return playing;
-  
-  // Fallback to the one with duration > 0
-  return elements.find(el => el.duration > 0) || elements[0];
-}
+  // Also exit any leftover Video PiP or Document PiP from an older extension reload
+  if (document.pictureInPictureElement) {
+    document.exitPictureInPicture().catch(() => {});
+  }
+  if (window.documentPictureInPicture?.window) {
+    try {
+      window.documentPictureInPicture.window.close();
+    } catch (_) {}
+  }
 
-// Scrape song metadata based on current domain
-function scrapeMetadata() {
-  const hostname = window.location.hostname;
-  let title = '';
-  let artist = '';
+  let lastState = {
+    title: '',
+    artist: '',
+    position: 0,
+    duration: 0,
+    paused: true,
+    timestamp: 0
+  };
 
-  if (hostname.includes('spotify.com')) {
-    // Spotify Web Player
-    const titleEl = document.querySelector('[data-testid="now-playing-widget"] [data-testid="context-item-info-title"] a') ||
-                    document.querySelector('[data-testid="now-playing-widget"] [data-testid="context-item-link"]') ||
-                    document.querySelector('[data-testid="now-playing-widget"] [data-testid="track-info-title"] a') ||
-                    document.querySelector('[data-testid="now-playing-widget"] a[href^="/album/"]') ||
-                    document.querySelector('[data-testid="now-playing-widget"] a[href^="/track/"]');
-    
-    const artistEl = document.querySelector('[data-testid="now-playing-widget"] [data-testid="context-item-info-artists"]') ||
-                     document.querySelector('[data-testid="now-playing-widget"] [data-testid="context-item-info-subtitles"]') ||
-                     document.querySelector('[data-testid="now-playing-widget"] [data-testid="track-info-artists"]');
+  let pollIntervalId = null;
+  let lastTimeUpdateCheck = 0;
 
-    if (titleEl) {
-      title = titleEl.textContent.trim();
-    }
-    
-    if (artistEl) {
-      const links = artistEl.querySelectorAll('a[href^="/artist/"]');
-      if (links.length > 0) {
-        artist = Array.from(links).map(a => a.textContent.trim()).join(', ');
-      } else {
-        artist = artistEl.textContent.trim();
+  // Cached lyrics state from chrome.storage.local for zero-latency PiP rendering
+  let cachedLyricsState = null;
+  let cachedTimedLines = [];
+  let cachedSyncedRaw = null;
+  let cachedActiveLyric = null;
+  let cachedSyncEnabled = true;
+  let cachedPipBounds = { width: 380, height: 112 };
+
+  // Document Picture-in-Picture state (freely resizable top/bottom/left/right)
+  let pipWindow = null;
+  let pipEls = null;
+  let pipTickTimer = null;
+  let pipResizeSaveTimer = null;
+
+  let lastRenderedPrev = null;
+  let lastRenderedActive = null;
+  let lastRenderedTrans = null;
+  let lastRenderedNext = null;
+  let lastRenderedMuted = null;
+  let lastRenderedPaused = null;
+
+  let gesturePromptEl = null;
+  let gesturePromptTimer = null;
+
+  const PIN_SVG_PATH = 'M235.32,81.37,174.63,20.69a16,16,0,0,0-22.63,0L98.37,74.49c-10.66-3.34-35-7.37-60.4,13.14a16,16,0,0,0-1.29,23.78L85,159.71,42.34,202.34a8,8,0,0,0,11.32,11.32L96.29,171l48.29,48.29A16,16,0,0,0,155.9,224c.38,0,.75,0,1.13,0a15.93,15.93,0,0,0,11.64-6.33c19.64-26.1,17.75-47.32,13.19-60L235.33,104A16,16,0,0,0,235.32,81.37Z';
+
+  // Parse "m:ss" or "h:mm:ss" into milliseconds
+  function parseTimeToMs(raw) {
+    if (!raw || typeof raw !== 'string') return null;
+    const cleaned = raw.trim().replace(/^-/, '');
+    if (!/^\d{1,2}:\d{2}(:\d{2})?$/.test(cleaned)) return null;
+    const parts = cleaned.split(':').map(n => parseInt(n, 10));
+    if (parts.some(n => Number.isNaN(n))) return null;
+    const seconds = parts.length === 3
+      ? parts[0] * 3600 + parts[1] * 60 + parts[2]
+      : parts[0] * 60 + parts[1];
+    return seconds * 1000;
+  }
+
+  // Parse LRC text into sorted [{ time, text }]
+  function parseLrcToTimedLines(lrcText) {
+    if (!lrcText || typeof lrcText !== 'string') return [];
+    const lines = [];
+    const tagRegex = /\[(\d{1,2}):(\d{2})(?:[\.:](\d{1,3}))?\]/g;
+    for (const rawLine of lrcText.split('\n')) {
+      const matches = [...rawLine.matchAll(tagRegex)];
+      if (matches.length === 0) continue;
+      const text = rawLine.replace(tagRegex, '').trim();
+      if (!text) continue;
+      for (const m of matches) {
+        const min = parseInt(m[1], 10);
+        const sec = parseInt(m[2], 10);
+        let ms = 0;
+        if (m[3]) {
+          ms = parseInt(m[3], 10);
+          if (m[3].length === 1) ms *= 100;
+          else if (m[3].length === 2) ms *= 10;
+        }
+        lines.push({ time: (min * 60 + sec) * 1000 + ms, text });
       }
     }
-  } else if (hostname.includes('music.youtube.com')) {
-    // YouTube Music
-    const titleEl = document.querySelector('ytmusic-player-bar .title');
-    const bylineEl = document.querySelector('ytmusic-player-bar .byline');
+    lines.sort((a, b) => a.time - b.time);
+    return lines;
+  }
 
-    if (titleEl) {
-      title = titleEl.textContent.trim();
+  function refreshCachedTimedLines() {
+    const raw = cachedLyricsState?.syncedLyrics || null;
+    const transRaw = cachedLyricsState?.translatedLyrics || '';
+    const combinedKey = raw ? `${raw}\u0001${transRaw}` : null;
+    if (combinedKey !== cachedSyncedRaw) {
+      cachedSyncedRaw = combinedKey;
+      if (Array.isArray(cachedLyricsState?.timedLines) && cachedLyricsState.timedLines.length > 0) {
+        cachedTimedLines = cachedLyricsState.timedLines;
+      } else if (raw) {
+        cachedTimedLines = parseLrcToTimedLines(raw);
+      } else {
+        cachedTimedLines = [];
+      }
+    }
+  }
+
+  function clampBounds(bounds) {
+    const w = Number(bounds?.width);
+    const h = Number(bounds?.height);
+    return {
+      width: Number.isFinite(w) ? Math.min(1200, Math.max(220, Math.round(w))) : 380,
+      height: Number.isFinite(h) ? Math.min(600, Math.max(64, Math.round(h))) : 112
+    };
+  }
+
+  function initStorageSync() {
+    if (!chrome.storage?.local) return;
+    try {
+      chrome.storage.local.get(['lyricsState', 'activeLyric', 'syncEnabled', 'pipBounds'], (data) => {
+        if (chrome.runtime.lastError || !data) return;
+        cachedLyricsState = data.lyricsState || null;
+        cachedActiveLyric = data.activeLyric || null;
+        cachedSyncEnabled = data.syncEnabled !== false;
+        if (data.pipBounds) {
+          cachedPipBounds = clampBounds(data.pipBounds);
+        }
+        refreshCachedTimedLines();
+        if (isPiPOpen()) renderPiPLyrics();
+      });
+
+      chrome.storage.onChanged.addListener(onStorageChanged);
+    } catch (_) {}
+  }
+
+  function onStorageChanged(changes, area) {
+    if (area !== 'local') return;
+    if ('lyricsState' in changes) {
+      cachedLyricsState = changes.lyricsState.newValue || null;
+      refreshCachedTimedLines();
+    }
+    if ('activeLyric' in changes) {
+      cachedActiveLyric = changes.activeLyric.newValue || null;
+    }
+    if ('syncEnabled' in changes) {
+      cachedSyncEnabled = changes.syncEnabled.newValue !== false;
+    }
+    if ('pipBounds' in changes && changes.pipBounds.newValue) {
+      cachedPipBounds = clampBounds(changes.pipBounds.newValue);
+    }
+    if (isPiPOpen()) renderPiPLyrics();
+  }
+
+  // Find the primary active media element
+  function getMediaElement() {
+    const hostname = window.location.hostname;
+
+    if (hostname.includes('music.youtube.com')) {
+      const ytmMain =
+        document.querySelector('ytmusic-player #movie_player video.html5-main-video') ||
+        document.querySelector('#movie_player video.html5-main-video') ||
+        document.querySelector('ytmusic-player video');
+      if (ytmMain) return ytmMain;
+    } else if (hostname.includes('youtube.com')) {
+      const ytMain =
+        document.querySelector('ytd-player #movie_player video.html5-main-video') ||
+        document.querySelector('#movie_player video.html5-main-video');
+      if (ytMain) return ytMain;
     }
 
-    if (bylineEl) {
-      const links = bylineEl.querySelectorAll('a');
-      if (links.length > 0) {
-        // Filter out links that look like album or year links
-        const artistLinks = Array.from(links).filter(link => {
-          const href = link.getAttribute('href');
-          return href && (href.includes('channel/') || href.includes('browse/UC') || href.includes('artist/'));
-        });
-        if (artistLinks.length > 0) {
-          artist = artistLinks.map(a => a.textContent.trim()).join(', ');
-        } else {
-          artist = links[0].textContent.trim();
+    const elements = Array.from(document.querySelectorAll('video, audio')).filter(
+      el => !el.closest('ytd-video-preview, #inline-preview-player, ytd-reel-video-renderer')
+    );
+    if (elements.length === 0) return null;
+
+    const playing = elements.find(
+      el => !el.paused && !el.ended && Number.isFinite(el.duration) && el.duration > 0
+    );
+    if (playing) return playing;
+
+    return elements[0] || null;
+  }
+
+  function scrapePlaybackTiming(media) {
+    const hostname = window.location.hostname;
+
+    if (hostname.includes('youtube.com')) {
+      const adPlaying = !!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting');
+      if (adPlaying) {
+        return { paused: true, position: 0, duration: 0, isAd: true };
+      }
+    }
+
+    let mediaPaused = media ? (media.paused || media.ended) : null;
+    let mediaPos = media && Number.isFinite(media.currentTime) && media.currentTime >= 0
+      ? media.currentTime * 1000
+      : null;
+    let mediaDur = media && Number.isFinite(media.duration) && media.duration > 0
+      ? media.duration * 1000
+      : null;
+
+    if (hostname.includes('music.youtube.com')) {
+      let uiPos = null;
+      let uiDur = null;
+
+      const timeInfoEl = document.querySelector('ytmusic-player-bar .time-info');
+      if (timeInfoEl && timeInfoEl.textContent.includes('/')) {
+        const [curStr, durStr] = timeInfoEl.textContent.split('/');
+        uiPos = parseTimeToMs(curStr);
+        uiDur = parseTimeToMs(durStr);
+      }
+
+      const slider = document.querySelector('ytmusic-player-bar #progress-bar');
+      if (slider) {
+        const sliderVal = Number(slider.value ?? slider.getAttribute('value'));
+        const sliderMax = Number(slider.getAttribute('aria-valuemax') ?? slider.max);
+        if (uiPos === null && Number.isFinite(sliderVal) && sliderVal >= 0) {
+          uiPos = sliderVal * 1000;
+        }
+        if (uiDur === null && Number.isFinite(sliderMax) && sliderMax > 0) {
+          uiDur = sliderMax * 1000;
         }
       }
-      if (!artist) {
-        const text = bylineEl.textContent;
-        const parts = text.split(/[•·]/);
+
+      const finalDur = (uiDur && (!mediaDur || Math.abs(mediaDur - uiDur) > 3000))
+        ? uiDur
+        : (mediaDur || uiDur || 0);
+
+      let finalPos = 0;
+      if (mediaPos !== null && uiPos !== null) {
+        finalPos = Math.abs(mediaPos - uiPos) <= 2500 ? mediaPos : uiPos;
+      } else if (uiPos !== null) {
+        finalPos = uiPos;
+      } else if (mediaPos !== null) {
+        finalPos = finalDur > 0 && mediaPos > finalDur + 2000 ? 0 : mediaPos;
+      }
+
+      const finalPaused = mediaPaused !== null
+        ? mediaPaused
+        : (navigator.mediaSession?.playbackState ? navigator.mediaSession.playbackState !== 'playing' : true);
+
+      return { paused: finalPaused, position: finalPos, duration: finalDur, isAd: false };
+    }
+
+    if (hostname.includes('youtube.com')) {
+      const uiPos = parseTimeToMs(document.querySelector('#movie_player .ytp-time-current')?.textContent);
+      const uiDur = parseTimeToMs(document.querySelector('#movie_player .ytp-time-duration')?.textContent);
+
+      const finalDur = (uiDur && (!mediaDur || Math.abs(mediaDur - uiDur) > 3000))
+        ? uiDur
+        : (mediaDur || uiDur || 0);
+
+      let finalPos = mediaPos ?? uiPos ?? 0;
+      if (mediaPos !== null && uiPos !== null && Math.abs(mediaPos - uiPos) > 3000) {
+        finalPos = uiPos;
+      }
+
+      return {
+        paused: mediaPaused ?? true,
+        position: finalPos,
+        duration: finalDur,
+        isAd: false
+      };
+    }
+
+    if (hostname.includes('spotify.com')) {
+      const posText = document.querySelector('[data-testid="playback-position"]')?.textContent || '';
+      const durText = document.querySelector('[data-testid="playback-duration"]')?.textContent || '';
+      const uiPos = parseTimeToMs(posText);
+      const rawDur = parseTimeToMs(durText);
+      const uiDur = (rawDur !== null && durText.trim().startsWith('-') && uiPos !== null)
+        ? uiPos + rawDur
+        : rawDur;
+
+      let spotifyPaused = mediaPaused;
+      if (spotifyPaused === null) {
+        if (navigator.mediaSession?.playbackState === 'playing') {
+          spotifyPaused = false;
+        } else if (navigator.mediaSession?.playbackState === 'paused') {
+          spotifyPaused = true;
+        } else {
+          const playBtn = document.querySelector('[data-testid="control-button-playpause"]');
+          const label = (playBtn?.getAttribute('aria-label') || '').toLowerCase();
+          spotifyPaused = !(label.includes('pause') || label.includes('jeda'));
+        }
+      }
+
+      return {
+        paused: spotifyPaused,
+        position: mediaPos ?? uiPos ?? 0,
+        duration: mediaDur ?? uiDur ?? 0,
+        isAd: false
+      };
+    }
+
+    return {
+      paused: mediaPaused ?? true,
+      position: mediaPos ?? 0,
+      duration: mediaDur ?? 0,
+      isAd: false
+    };
+  }
+
+  function queryText(...selectors) {
+    for (const sel of selectors) {
+      try {
+        const el = document.querySelector(sel);
+        if (el && el.textContent.trim()) return el.textContent.trim();
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  function scrapeMetadata() {
+    const hostname = window.location.hostname;
+    let title = '';
+    let artist = '';
+
+    if (hostname.includes('spotify.com')) {
+      title = queryText(
+        '[data-testid="now-playing-widget"] [data-testid="context-item-info-title"] a',
+        '[data-testid="now-playing-widget"] [data-testid="context-item-link"]',
+        '[data-testid="now-playing-widget"] [data-testid="track-info-title"] a',
+        '[data-testid="now-playing-widget"] a[href^="/album/"]',
+        '[data-testid="now-playing-widget"] a[href^="/track/"]',
+        '[data-testid="context-item-info-title"]'
+      );
+
+      const artistEl =
+        document.querySelector('[data-testid="now-playing-widget"] [data-testid="context-item-info-artists"]') ||
+        document.querySelector('[data-testid="now-playing-widget"] [data-testid="context-item-info-subtitles"]') ||
+        document.querySelector('[data-testid="now-playing-widget"] [data-testid="track-info-artists"]') ||
+        document.querySelector('[data-testid="context-item-info-artists"]');
+
+      if (artistEl) {
+        const links = artistEl.querySelectorAll('a[href^="/artist/"]');
+        artist = links.length > 0
+          ? Array.from(links).map(a => a.textContent.trim()).join(', ')
+          : artistEl.textContent.trim();
+      }
+
+    } else if (hostname.includes('music.youtube.com')) {
+      title = queryText(
+        'ytmusic-player-bar .title.ytmusic-player-bar',
+        'ytmusic-player-bar yt-formatted-string.title',
+        '.ytmusic-player-bar .title',
+        'ytmusic-player-queue-item[selected] .song-title',
+        '.ytmusic-player-queue-item[selected] yt-formatted-string.song-title'
+      );
+
+      const bylineEl =
+        document.querySelector('ytmusic-player-bar .byline.ytmusic-player-bar') ||
+        document.querySelector('ytmusic-player-bar yt-formatted-string.byline') ||
+        document.querySelector('.ytmusic-player-bar .byline') ||
+        document.querySelector('.byline-wrapper .byline');
+
+      if (bylineEl) {
+        const links = bylineEl.querySelectorAll('a');
+        const artistLinks = Array.from(links).filter(link => {
+          const href = link.getAttribute('href') || '';
+          return href.includes('channel/') || href.includes('browse/UC') ||
+                 href.includes('artist/') || href.startsWith('/channel/');
+        });
+
+        if (artistLinks.length > 0) {
+          artist = artistLinks.map(a => a.textContent.trim()).join(', ');
+        } else if (links.length > 0) {
+          artist = links[0].textContent.trim();
+        }
+
+        if (!artist) {
+          const parts = bylineEl.textContent.split(/[•·]/);
+          artist = parts[0].trim();
+        }
+      }
+
+      if (!title && navigator.mediaSession?.metadata?.title) {
+        title = navigator.mediaSession.metadata.title.trim();
+        if (!artist && navigator.mediaSession.metadata.artist) {
+          artist = navigator.mediaSession.metadata.artist.trim();
+        }
+      }
+
+    } else if (hostname.includes('youtube.com')) {
+      const isWatchPage = window.location.pathname.startsWith('/watch');
+      const hasMiniplayer = !!document.querySelector('ytd-miniplayer[active]');
+
+      if (!isWatchPage && !hasMiniplayer) {
+        return { title: '', artist: '' };
+      }
+
+      if (isWatchPage) {
+        title = queryText(
+          'ytd-watch-flexy:not([hidden]) h1.ytd-watch-metadata yt-formatted-string',
+          'ytd-watch-flexy:not([hidden]) ytd-video-primary-info-renderer .title yt-formatted-string',
+          'ytd-watch-flexy:not([hidden]) #title h1 yt-formatted-string',
+          'h1.ytd-watch-metadata yt-formatted-string'
+        );
+
+        if (!title) {
+          const docTitle = document.title.replace(/^\(\d+\)\s*/, '').replace(/\s*-\s*YouTube$/i, '').trim();
+          if (docTitle && docTitle.toLowerCase() !== 'youtube') {
+            title = docTitle;
+          }
+        }
+
+        artist = queryText(
+          'ytd-watch-flexy:not([hidden]) ytd-video-owner-renderer yt-formatted-string a',
+          'ytd-watch-flexy:not([hidden]) #upload-info #owner-name a',
+          'ytd-watch-flexy:not([hidden]) ytd-channel-name a',
+          '#channel-name a'
+        );
+      } else if (hasMiniplayer) {
+        title = queryText(
+          'ytd-miniplayer .miniplayer-title',
+          'ytd-miniplayer #info-bar yt-formatted-string.title',
+          'h1.ytd-watch-metadata yt-formatted-string'
+        );
+
+        artist = queryText(
+          'ytd-miniplayer #owner-name a',
+          'ytd-miniplayer #info-bar yt-formatted-string.byline',
+          'ytd-video-owner-renderer yt-formatted-string a'
+        );
+      }
+
+      if (title.includes(' - ') &&
+          (!artist || artist.toLowerCase().includes('topic') || artist.toLowerCase().includes('vevo'))) {
+        const parts = title.split(' - ');
         artist = parts[0].trim();
+        title = parts.slice(1).join(' - ').trim();
       }
     }
-  } else if (hostname.includes('youtube.com')) {
-    // YouTube
-    const titleEl = document.querySelector('h1.ytd-watch-metadata yt-formatted-string') || 
-                    document.querySelector('ytd-video-primary-info-renderer .title yt-formatted-string');
-    const ownerEl = document.querySelector('ytd-video-owner-renderer yt-formatted-string a') || 
-                    document.querySelector('#upload-info #owner-name a') ||
-                    document.querySelector('ytd-channel-name a');
 
-    if (titleEl) {
-      title = titleEl.textContent.trim();
-    } else {
-      title = document.title.replace(/\s*-\s*YouTube$/i, '').trim();
-    }
-
-    if (ownerEl) {
-      artist = ownerEl.textContent.trim();
-    }
-
-    // Often YouTube videos are named "Artist - Track"
-    if (title.includes(' - ') && (!artist || artist.toLowerCase().includes('topic') || artist.toLowerCase().includes('vevo'))) {
-      const parts = title.split(' - ');
-      artist = parts[0].trim();
-      title = parts.slice(1).join(' - ').trim();
-    }
+    return { title, artist };
   }
 
-  return { title, artist };
-}
+  // ════════════════════════════════════════════════════════════════════════
+  // MODERN 4-WAY RESIZABLE ALWAYS-ON-TOP LYRICS (DOCUMENT PICTURE-IN-PICTURE)
+  // ════════════════════════════════════════════════════════════════════════
 
-// Check playback status and report to background
-function updateState() {
-  const media = getMediaElement();
-  const { title, artist } = scrapeMetadata();
-
-  if (!title) {
-    // Nothing playing, or elements not loaded yet
-    return;
-  }
-
-  const paused = media ? media.paused : true;
-  const position = media ? media.currentTime * 1000 : 0;
-  const duration = media ? (media.duration || 0) * 1000 : 0;
-  const now = Date.now();
-
-  // Check if anything significant changed
-  const titleChanged = title !== lastState.title || artist !== lastState.artist;
-  const pausedChanged = paused !== lastState.paused;
-  
-  // Check if timeline drifted (e.g. seeked or paused/played)
-  let drifted = false;
-  if (!paused && !titleChanged && lastState.timestamp > 0) {
-    const expectedElapsed = now - lastState.timestamp;
-    const expectedPosition = lastState.position + expectedElapsed;
-    const diff = Math.abs(position - expectedPosition);
-    if (diff > 1500) {
-      drifted = true; // Seek occurred (drift > 1.5s)
+  const PIP_CSS = `
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
     }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      font-family: 'Plus Jakarta Sans', 'Inter', 'Segoe UI Variable Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+      user-select: none;
+      color: #fafafa;
+      background:
+        radial-gradient(125% 95% at 50% -18%, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 60%),
+        radial-gradient(95% 85% at 50% 118%, rgba(161, 161, 170, 0.045) 0%, rgba(161, 161, 170, 0) 64%),
+        linear-gradient(180deg, #16161a 0%, #101013 54%, #0b0b0e 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+    }
+
+    .lyrics-stage {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: clamp(6px, 7vh, 22px) clamp(14px, 5vw, 34px);
+      gap: clamp(3px, 2.2vh, 10px);
+      transition: opacity 0.25s ease;
+    }
+
+    .lyrics-stage.is-paused .lyric-active:not(.is-muted) {
+      opacity: 0.78;
+    }
+
+    /* Previous line: automatically appears when window is resized taller */
+    .lyric-prev {
+      display: none;
+      max-width: 92%;
+      font-size: clamp(11px, min(3.2vw, 8.2vh), 15px);
+      font-weight: 450;
+      line-height: 1.3;
+      letter-spacing: -0.01em;
+      color: rgba(161, 161, 170, 0.34);
+      text-wrap: balance;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      overflow: hidden;
+      -webkit-line-clamp: 1;
+      -webkit-box-orient: vertical;
+    }
+
+    .lyric-prev:empty {
+      display: none !important;
+    }
+
+    /* Active lyric line: scales smoothly with both width (left/right) and height (top/bottom) */
+    .lyric-active {
+      max-width: 96%;
+      font-size: clamp(13.5px, min(4.6vw, 15.5vh), 26px);
+      font-weight: 600;
+      line-height: 1.32;
+      letter-spacing: -0.022em;
+      color: #fafafa;
+      text-shadow:
+        0 1px 18px rgba(255, 255, 255, 0.08),
+        0 2px 8px rgba(0, 0, 0, 0.45);
+      text-wrap: balance;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      transition: opacity 0.22s ease, color 0.22s ease;
+      will-change: transform, opacity, filter;
+    }
+
+    .lyric-active.is-muted {
+      font-weight: 500;
+      color: rgba(212, 212, 216, 0.6);
+      text-shadow: none;
+    }
+
+    /* Translated meaning line directly beneath active lyric */
+    .lyric-trans {
+      max-width: 94%;
+      font-size: clamp(11.5px, min(3.7vw, 11.5vh), 18px);
+      font-weight: 500;
+      line-height: 1.32;
+      letter-spacing: -0.012em;
+      color: rgba(212, 212, 216, 0.82);
+      text-wrap: balance;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      will-change: transform, opacity;
+    }
+
+    .lyric-trans:empty {
+      display: none;
+    }
+
+    /* Next lyric line: clean preview below active lyric */
+    .lyric-next {
+      max-width: 92%;
+      font-size: clamp(11.5px, min(3.4vw, 10vh), 16.5px);
+      font-weight: 450;
+      line-height: 1.32;
+      letter-spacing: -0.012em;
+      color: rgba(161, 161, 170, 0.56);
+      text-wrap: balance;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      display: -webkit-box;
+      -webkit-line-clamp: 1;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      will-change: transform, opacity;
+    }
+
+    .lyric-next:empty {
+      display: none;
+    }
+
+    /* When bilingual translation is active in compact height, prioritize Active + Translation cleanly */
+    @media (max-height: 162px) {
+      .lyrics-stage.has-translation .lyric-next {
+        display: none;
+      }
+    }
+
+    /* Ultra-short strip mode (resized very thin vertically) */
+    @media (max-height: 76px) {
+      .lyrics-stage {
+        padding: 4px clamp(12px, 4.5vw, 28px);
+        gap: 0;
+      }
+      .lyric-active {
+        -webkit-line-clamp: 2;
+      }
+      .lyric-trans,
+      .lyric-next {
+        display: none !important;
+      }
+    }
+
+    @media (min-height: 77px) and (max-height: 92px) {
+      .lyrics-stage:not(.has-translation) {
+        padding: 4px clamp(12px, 4.5vw, 28px);
+        gap: 0;
+      }
+      .lyrics-stage:not(.has-translation) .lyric-next {
+        display: none !important;
+      }
+    }
+
+    /* Tall mode (resized taller vertically): reveal full context (Prev + Active + Trans + Next) */
+    @media (min-height: 163px) {
+      .lyric-prev {
+        display: -webkit-box;
+      }
+      .lyric-active {
+        -webkit-line-clamp: 4;
+      }
+    }
+
+    @media (min-height: 205px) {
+      .lyric-trans {
+        -webkit-line-clamp: 3;
+      }
+      .lyric-next {
+        -webkit-line-clamp: 2;
+      }
+    }
+  `;
+
+  function isPiPOpen() {
+    return !!(pipWindow && !pipWindow.closed);
   }
 
-  // Determine if we should send an update
-  const shouldUpdate = 
-    titleChanged || 
-    pausedChanged || 
-    drifted || 
-    (!paused && (now - lastState.timestamp >= 2000)); // Periodic heartbeat (every 2s)
+  function createSvgIcon(doc, pathData) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = doc.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 256 256');
+    svg.setAttribute('fill', 'currentColor');
+    const path = doc.createElementNS(ns, 'path');
+    path.setAttribute('d', pathData);
+    svg.appendChild(path);
+    return svg;
+  }
 
-  if (shouldUpdate) {
-    lastState = {
-      title,
-      artist,
-      position,
-      duration,
-      paused,
-      timestamp: now
+  function buildPiPDom(win) {
+    const doc = win.document;
+    doc.title = 'Lyric Sync';
+
+    // Optional Google Font enhancement in separate <link> so strict CSP never affects PIP_CSS
+    try {
+      const fontLink = doc.createElement('link');
+      fontLink.rel = 'stylesheet';
+      fontLink.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap';
+      doc.head.appendChild(fontLink);
+    } catch (_) {}
+
+    const styleEl = doc.createElement('style');
+    styleEl.textContent = PIP_CSS;
+    doc.head.appendChild(styleEl);
+
+    doc.body.textContent = '';
+
+    const stage = doc.createElement('main');
+    stage.className = 'lyrics-stage';
+
+    const prevLine = doc.createElement('div');
+    prevLine.className = 'lyric-prev';
+
+    const activeLine = doc.createElement('div');
+    activeLine.className = 'lyric-active is-muted';
+    activeLine.textContent = 'Menyiapkan lirik...';
+
+    const transLine = doc.createElement('div');
+    transLine.className = 'lyric-trans';
+
+    const nextLine = doc.createElement('div');
+    nextLine.className = 'lyric-next';
+
+    stage.appendChild(prevLine);
+    stage.appendChild(activeLine);
+    stage.appendChild(transLine);
+    stage.appendChild(nextLine);
+    doc.body.appendChild(stage);
+
+    pipEls = {
+      stage,
+      prevLine,
+      activeLine,
+      transLine,
+      nextLine
     };
 
-    chrome.runtime.sendMessage({
-      type: 'PLAYER_STATE',
-      state: {
-        title,
-        artist,
-        position,
-        duration,
-        paused,
-        url: window.location.href,
-        domain: window.location.hostname,
-        tabId: null // background script will fill this in
-      }
-    }).catch(err => {
-      // Ignore errors when background worker is sleeping / disconnected
-    });
+    lastRenderedPrev = null;
+    lastRenderedActive = null;
+    lastRenderedTrans = null;
+    lastRenderedNext = null;
+    lastRenderedMuted = null;
+    lastRenderedPaused = null;
   }
-}
 
-// Start polling
-let intervalId = setInterval(updateState, 500);
+  function computeCurrentPiPLines() {
+    const media = getMediaElement();
+    const { title, artist } = scrapeMetadata();
+    const timing = scrapePlaybackTiming(media);
 
-// Cleanup on script unload
-window.addEventListener('unload', () => {
-  clearInterval(intervalId);
-});
+    const currentSongKey = title ? `${title}\u0000${artist || ''}` : '';
+    const stateMatchesSong = cachedLyricsState && cachedLyricsState.songKey === currentSongKey;
+    const paused = !!timing.paused;
 
-console.log('[Lyric Sync] Content script injected successfully.');
+    if (!title) {
+      return { prev: '', active: 'Putar lagu untuk menampilkan lirik', trans: '', next: '', muted: true, paused: false };
+    }
+    if (!cachedSyncEnabled) {
+      return { prev: '', active: 'Sinkronisasi lirik dijeda', trans: '', next: '', muted: true, paused };
+    }
+    if (!stateMatchesSong || cachedLyricsState.loading) {
+      return { prev: '', active: 'Mencari lirik...', trans: '', next: '', muted: true, paused };
+    }
+    if (cachedLyricsState.notFound) {
+      return { prev: '', active: 'Lirik tidak tersedia', trans: '', next: '', muted: true, paused };
+    }
+    if (cachedLyricsState.instrumental) {
+      return { prev: '', active: '♪ Instrumental ♪', trans: '', next: '', muted: true, paused };
+    }
+    if (cachedLyricsState.syncedLyrics && cachedTimedLines.length > 0) {
+      let idx = -1;
+      for (let i = 0; i < cachedTimedLines.length; i++) {
+        if (cachedTimedLines[i].time <= timing.position) {
+          idx = i;
+        } else {
+          break;
+        }
+      }
+      if (idx === -1) {
+        return {
+          prev: '',
+          active: '♪ · · · ♪',
+          trans: '',
+          next: cachedTimedLines[0]?.text || '',
+          muted: true,
+          paused
+        };
+      }
+      const transLines = cachedLyricsState.translatedLines || [];
+      return {
+        prev: idx > 0 ? cachedTimedLines[idx - 1].text : '',
+        active: cachedTimedLines[idx].text,
+        trans: cachedTimedLines[idx].translation || transLines[idx] || '',
+        next: cachedTimedLines[idx + 1]?.text || '',
+        muted: false,
+        paused
+      };
+    }
+    if (cachedLyricsState.plainLyrics) {
+      const idx = typeof cachedActiveLyric?.index === 'number' ? cachedActiveLyric.index : 0;
+      const lines = cachedLyricsState.allLines || [];
+      const transLines = cachedLyricsState.translatedLines || [];
+      return {
+        prev: idx > 0 ? (lines[idx - 1] || '') : '',
+        active: cachedActiveLyric?.text || lines[0] || 'Memuat lirik...',
+        trans: cachedActiveLyric?.translation || transLines[idx] || '',
+        next: lines[idx + 1] || '',
+        muted: false,
+        paused
+      };
+    }
+    return { prev: '', active: 'Menyiapkan sinkronisasi...', trans: '', next: '', muted: true, paused };
+  }
+
+  function animateLyricTransition() {
+    if (!pipEls) return;
+    try {
+      pipEls.activeLine.animate(
+        [
+          { opacity: 0.22, transform: 'translateY(6px) scale(0.985)', filter: 'blur(2px)' },
+          { opacity: 1, transform: 'translateY(0) scale(1)', filter: 'blur(0px)' }
+        ],
+        { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      );
+      if (pipEls.transLine.textContent) {
+        pipEls.transLine.animate(
+          [
+            { opacity: 0.16, transform: 'translateY(5px)' },
+            { opacity: 1, transform: 'translateY(0)' }
+          ],
+          { duration: 235, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+        );
+      }
+      if (pipEls.nextLine.textContent) {
+        pipEls.nextLine.animate(
+          [
+            { opacity: 0.12, transform: 'translateY(5px)' },
+            { opacity: 1, transform: 'translateY(0)' }
+          ],
+          { duration: 230, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+        );
+      }
+      if (pipEls.prevLine.textContent) {
+        pipEls.prevLine.animate(
+          [
+            { opacity: 0.12, transform: 'translateY(4px)' },
+            { opacity: 1, transform: 'translateY(0)' }
+          ],
+          { duration: 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+        );
+      }
+    } catch (_) {}
+  }
+
+  function renderPiPLyrics() {
+    if (!isPiPOpen() || !pipEls) return;
+
+    const { prev, active, trans, next, muted, paused } = computeCurrentPiPLines();
+
+    if (paused !== lastRenderedPaused) {
+      lastRenderedPaused = paused;
+      pipEls.stage.classList.toggle('is-paused', paused);
+    }
+
+    const activeChanged = active !== lastRenderedActive;
+    const transChanged = trans !== lastRenderedTrans;
+    const prevChanged = prev !== lastRenderedPrev;
+    const nextChanged = next !== lastRenderedNext;
+    const mutedChanged = muted !== lastRenderedMuted;
+
+    if (!activeChanged && !transChanged && !prevChanged && !nextChanged && !mutedChanged) return;
+
+    const hadPreviousRender = lastRenderedActive !== null;
+
+    lastRenderedPrev = prev;
+    lastRenderedActive = active;
+    lastRenderedTrans = trans;
+    lastRenderedNext = next;
+    lastRenderedMuted = muted;
+
+    pipEls.prevLine.textContent = prev;
+    pipEls.activeLine.textContent = active;
+    pipEls.activeLine.classList.toggle('is-muted', muted);
+    pipEls.transLine.textContent = trans;
+    pipEls.stage.classList.toggle('has-translation', !!trans);
+    pipEls.nextLine.textContent = next;
+
+    if (hadPreviousRender && activeChanged) {
+      animateLyricTransition();
+    }
+  }
+
+  function dismissGesturePrompt() {
+    if (gesturePromptTimer) {
+      clearTimeout(gesturePromptTimer);
+      gesturePromptTimer = null;
+    }
+    if (gesturePromptEl) {
+      gesturePromptEl.remove();
+      gesturePromptEl = null;
+    }
+  }
+
+  function showPinGesturePrompt() {
+    dismissGesturePrompt();
+
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;top:14px;right:16px;z-index:2147483647;font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;';
+    const shadow = host.attachShadow({ mode: 'open' });
+
+    const style = document.createElement('style');
+    style.textContent = `
+      .prompt-pill {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border-radius: 14px;
+        background: linear-gradient(150deg, rgba(39, 39, 42, 0.78) 0%, rgba(16, 16, 19, 0.92) 100%);
+        backdrop-filter: blur(22px) saturate(150%);
+        -webkit-backdrop-filter: blur(22px) saturate(150%);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 12px 32px rgba(0, 0, 0, 0.55);
+        color: #fafafa;
+        cursor: pointer;
+        animation: popIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+        transition: transform 0.15s ease, border-color 0.15s ease;
+      }
+      .prompt-pill:hover {
+        transform: translateY(-1px);
+        border-color: rgba(255, 255, 255, 0.26);
+      }
+      .prompt-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 9px;
+        background: #f4f4f5;
+        color: #09090b;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .prompt-icon svg {
+        width: 15px;
+        height: 15px;
+      }
+      .prompt-text {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+      .prompt-title {
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        color: #fafafa;
+      }
+      .prompt-sub {
+        font-size: 10.5px;
+        color: rgba(212, 212, 216, 0.68);
+      }
+      .prompt-close {
+        background: none;
+        border: none;
+        color: rgba(212, 212, 216, 0.55);
+        font-size: 15px;
+        line-height: 1;
+        padding: 2px 4px;
+        cursor: pointer;
+        margin-left: 2px;
+      }
+      .prompt-close:hover {
+        color: #ffffff;
+      }
+      @keyframes popIn {
+        from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+    `;
+
+    const pill = document.createElement('div');
+    pill.className = 'prompt-pill';
+
+    const iconWrap = document.createElement('span');
+    iconWrap.className = 'prompt-icon';
+    iconWrap.appendChild(createSvgIcon(document, PIN_SVG_PATH));
+
+    const textWrap = document.createElement('div');
+    textWrap.className = 'prompt-text';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'prompt-title';
+    titleEl.textContent = 'Klik untuk Pin Lirik (Always on Top)';
+    const subEl = document.createElement('span');
+    subEl.className = 'prompt-sub';
+    subEl.textContent = 'Bebas atur ukuran atas, bawah, kiri, kanan';
+    textWrap.appendChild(titleEl);
+    textWrap.appendChild(subEl);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'prompt-close';
+    closeBtn.type = 'button';
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismissGesturePrompt();
+    });
+
+    pill.appendChild(iconWrap);
+    pill.appendChild(textWrap);
+    pill.appendChild(closeBtn);
+
+    pill.addEventListener('click', () => {
+      dismissGesturePrompt();
+      openLyricsPiP();
+    });
+
+    shadow.appendChild(style);
+    shadow.appendChild(pill);
+    document.documentElement.appendChild(host);
+    gesturePromptEl = host;
+
+    gesturePromptTimer = setTimeout(dismissGesturePrompt, 12000);
+  }
+
+  function closeLyricsPiP() {
+    if (pipTickTimer) {
+      clearInterval(pipTickTimer);
+      pipTickTimer = null;
+    }
+    if (pipResizeSaveTimer) {
+      clearTimeout(pipResizeSaveTimer);
+      pipResizeSaveTimer = null;
+    }
+    if (pipWindow && !pipWindow.closed) {
+      try {
+        pipWindow.close();
+      } catch (_) {}
+    }
+    pipWindow = null;
+    pipEls = null;
+    safeSendMessage({ type: 'PIP_STATE_CHANGED', active: false });
+  }
+
+  async function openLyricsPiP() {
+    dismissGesturePrompt();
+
+    if (isPiPOpen()) {
+      renderPiPLyrics();
+      return { success: true, active: true };
+    }
+
+    if (!('documentPictureInPicture' in window)) {
+      return {
+        success: false,
+        error: 'Browser Anda tidak mendukung fitur Document Picture-in-Picture.'
+      };
+    }
+
+    try {
+      const { width, height } = clampBounds(cachedPipBounds);
+      const win = await window.documentPictureInPicture.requestWindow({
+        width,
+        height,
+        disallowReturnToOpener: true
+      });
+
+      pipWindow = win;
+      buildPiPDom(win);
+      renderPiPLyrics();
+
+      if (pipTickTimer) clearInterval(pipTickTimer);
+      pipTickTimer = setInterval(renderPiPLyrics, 100);
+
+      // Persist custom free-resized dimensions (top/bottom/left/right)
+      win.addEventListener('resize', () => {
+        if (pipResizeSaveTimer) clearTimeout(pipResizeSaveTimer);
+        pipResizeSaveTimer = setTimeout(() => {
+          if (!win.closed && win.innerWidth > 0 && win.innerHeight > 0) {
+            const nextBounds = clampBounds({
+              width: win.innerWidth,
+              height: win.innerHeight
+            });
+            cachedPipBounds = nextBounds;
+            try {
+              chrome.storage?.local?.set({ pipBounds: nextBounds });
+            } catch (_) {}
+          }
+        }, 250);
+      });
+
+      win.addEventListener('pagehide', () => {
+        if (pipTickTimer) {
+          clearInterval(pipTickTimer);
+          pipTickTimer = null;
+        }
+        if (pipResizeSaveTimer) {
+          clearTimeout(pipResizeSaveTimer);
+          pipResizeSaveTimer = null;
+        }
+        pipWindow = null;
+        pipEls = null;
+        safeSendMessage({ type: 'PIP_STATE_CHANGED', active: false });
+      });
+
+      safeSendMessage({ type: 'PIP_STATE_CHANGED', active: true });
+      return { success: true, active: true };
+    } catch (err) {
+      const msg = err ? String(err.message || '') : '';
+      if (
+        (err && err.name === 'NotAllowedError') ||
+        msg.toLowerCase().includes('user gesture') ||
+        msg.toLowerCase().includes('user activation')
+      ) {
+        showPinGesturePrompt();
+        return { success: false, needsGesture: true };
+      }
+      return { success: false, error: msg || 'Gagal membuka jendela Pin.' };
+    }
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // LIFECYCLE & RUNTIME MESSAGING
+  // ════════════════════════════════════════════════════════════════════════
+
+  function cleanup() {
+    dismissGesturePrompt();
+    closeLyricsPiP();
+    if (pollIntervalId) {
+      clearInterval(pollIntervalId);
+      pollIntervalId = null;
+    }
+    try {
+      chrome.storage?.onChanged?.removeListener(onStorageChanged);
+    } catch (_) {}
+    document.removeEventListener('play', onMediaStateEvent, true);
+    document.removeEventListener('pause', onMediaStateEvent, true);
+    document.removeEventListener('seeked', onMediaStateEvent, true);
+    document.removeEventListener('loadedmetadata', onMediaStateEvent, true);
+    document.removeEventListener('timeupdate', onTimeUpdateEvent, true);
+    window.removeEventListener('pagehide', onPageHide);
+  }
+
+  window.__lyricSyncCleanup = cleanup;
+
+  function safeSendMessage(payload) {
+    if (!chrome.runtime?.id) {
+      cleanup();
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage(payload).catch(() => {});
+    } catch (_) {
+      cleanup();
+    }
+  }
+
+  function updateState(force = false) {
+    if (!chrome.runtime?.id) {
+      cleanup();
+      return;
+    }
+
+    const media = getMediaElement();
+    const { title, artist } = scrapeMetadata();
+
+    if (!title) {
+      if (lastState.title) {
+        lastState = { title: '', artist: '', position: 0, duration: 0, paused: true, timestamp: 0 };
+        safeSendMessage({ type: 'PLAYER_STOPPED' });
+      }
+      return;
+    }
+
+    const timing = scrapePlaybackTiming(media);
+    if (timing.isAd) return;
+
+    const paused = timing.paused;
+    let position = timing.position;
+    const duration = timing.duration;
+    const now = Date.now();
+
+    const titleChanged = title !== lastState.title || artist !== lastState.artist;
+
+    if (titleChanged && lastState.title) {
+      const stillShowingOldEnd = duration > 0 && position > duration - 2500 && position > 10000;
+      const unchangedFromOldTrack = lastState.position > 10000 && Math.abs(position - lastState.position) < 1200;
+      if (stillShowingOldEnd || unchangedFromOldTrack) {
+        position = 0;
+      }
+    }
+
+    const pausedChanged = paused !== lastState.paused;
+    const durationChanged = duration > 0 && Math.abs(duration - lastState.duration) > 2000;
+
+    let drifted = false;
+    if (!titleChanged && lastState.timestamp > 0) {
+      if (paused) {
+        if (Math.abs(position - lastState.position) > 1000) drifted = true;
+      } else {
+        const expectedPosition = lastState.position + (now - lastState.timestamp);
+        if (Math.abs(position - expectedPosition) > 1000) drifted = true;
+      }
+    }
+
+    const shouldUpdate =
+      force ||
+      titleChanged ||
+      pausedChanged ||
+      durationChanged ||
+      drifted ||
+      (!paused && (now - lastState.timestamp >= 1500));
+
+    if (shouldUpdate) {
+      lastState = { title, artist, position, duration, paused, timestamp: now };
+
+      safeSendMessage({
+        type: 'PLAYER_STATE',
+        state: {
+          title,
+          artist,
+          position,
+          duration,
+          paused,
+          url: window.location.href,
+          domain: window.location.hostname,
+          tabId: null
+        }
+      });
+    }
+  }
+
+  function onMediaStateEvent() {
+    updateState(true);
+    if (isPiPOpen()) renderPiPLyrics();
+  }
+
+  function onTimeUpdateEvent() {
+    const now = Date.now();
+    if (now - lastTimeUpdateCheck < 400) return;
+    lastTimeUpdateCheck = now;
+    updateState(false);
+    if (isPiPOpen()) renderPiPLyrics();
+  }
+
+  function onPageHide() {
+    if (lastState.title) {
+      safeSendMessage({ type: 'PLAYER_CLOSED' });
+    }
+    cleanup();
+  }
+
+  document.addEventListener('play', onMediaStateEvent, true);
+  document.addEventListener('pause', onMediaStateEvent, true);
+  document.addEventListener('seeked', onMediaStateEvent, true);
+  document.addEventListener('loadedmetadata', onMediaStateEvent, true);
+  document.addEventListener('timeupdate', onTimeUpdateEvent, true);
+  window.addEventListener('pagehide', onPageHide);
+
+  try {
+    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+      if (!message || !message.type) return false;
+
+      if (message.type === 'REQUEST_PLAYER_STATE') {
+        updateState(true);
+        sendResponse({ ok: true });
+        return false;
+      }
+
+      if (message.type === 'GET_PIP_STATUS') {
+        sendResponse({ active: isPiPOpen() });
+        return false;
+      }
+
+      if (message.type === 'CLOSE_PIP_LYRICS') {
+        closeLyricsPiP();
+        sendResponse({ success: true, active: false });
+        return false;
+      }
+
+      if (message.type === 'OPEN_PIP_LYRICS') {
+        openLyricsPiP().then(sendResponse);
+        return true;
+      }
+
+      return false;
+    });
+  } catch (_) {}
+
+  initStorageSync();
+  updateState(true);
+  pollIntervalId = setInterval(() => updateState(false), 500);
+
+  console.log('[Lyric Sync] Content script active on:', window.location.hostname);
+})();

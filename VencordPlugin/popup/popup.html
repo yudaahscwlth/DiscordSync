@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="popup.css" />
@@ -61,7 +61,7 @@
               class="ph-svg"
             >
               <path
-                d="M224,200h-8V40a8,8,0,0,0-8-8H152a8,8,0,0,0-8,8V80H96a8,8,0,0,0-8,8v40H48a8,8,0,0,0-8,8v64H32a8,8,0,0,0,0,16H224a8,8,0,0,0,0-16ZM160,48h40V200H160ZM104,96h40V200H104ZM56,144H88v56H56Z"
+                d="M224,200h-8V40a8,8,0,0,0-8-8H152a8,8,0,0,0-8,8V80H96a8,8,0,0,0-8,8v40H48a8,8,0,0,0-8,8v64H32a8,8,0,0,0,0,16H224a8,8,0,0,0,0,16ZM160,48h40V200H160ZM104,96h40V200H104ZM56,144H88v56H56Z"
               /></svg
           ></span>
           Dashboard
@@ -133,19 +133,43 @@
           <div class="lyrics-card">
             <div class="card-header">
               <h3 class="card-title">Visualisasi Lirik</h3>
-              <span class="badge" id="lyrics-sync-type">Unsynced</span>
+              <div class="card-header-actions">
+                <span class="badge" id="lyrics-sync-type">Unsynced</span>
+                <button
+                  type="button"
+                  class="pin-lyrics-btn"
+                  id="btn-pin-lyrics"
+                  title="Sematkan lirik mengambang di atas aplikasi lain (Always on Top)"
+                  disabled
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 256 256"
+                    fill="currentColor"
+                    class="ph-svg"
+                  >
+                    <path
+                      d="M235.32,81.37,174.63,20.69a16,16,0,0,0-22.63,0L98.37,74.49c-10.66-3.34-35-7.37-60.4,13.14a16,16,0,0,0-1.29,23.78L85,159.71,42.34,202.34a8,8,0,0,0,11.32,11.32L96.29,171l48.29,48.29A16,16,0,0,0,155.9,224c.38,0,.75,0,1.13,0a15.93,15.93,0,0,0,11.64-6.33c19.64-26.1,17.75-47.32,13.19-60L235.33,104A16,16,0,0,0,235.32,81.37ZM224,92.69h0l-57.27,57.46a8,8,0,0,0-1.49,9.22c9.46,18.93-1.8,38.59-9.34,48.62L48,100.08c12.08-9.74,23.64-12.31,32.48-12.31A40.13,40.13,0,0,1,96.81,91a8,8,0,0,0,9.25-1.51L163.32,32,224,92.68Z"
+                    />
+                  </svg>
+                  <span id="pin-lyrics-label">Pin</span>
+                </button>
+              </div>
             </div>
             <div class="lyrics-scroll-container">
               <div class="lyrics-view" id="lyrics-viewer">
                 <div class="lyric-line previous" id="lyric-prev">...</div>
-                <div class="lyric-line active" id="lyric-current">
-                  Lirik akan muncul di sini saat lagu diputar
+                <div class="lyric-line active" id="lyric-active-box">
+                  <div class="lyric-active-primary" id="lyric-current">
+                    Lirik akan muncul di sini saat lagu diputar
+                  </div>
+                  <div class="lyric-translation" id="lyric-translation"></div>
                 </div>
                 <div class="lyric-line next" id="lyric-next">...</div>
               </div>
             </div>
             <div class="sync-discord-status">
-              <span class="status-label">SYNCING TO DISCORD</span>
+              <span class="status-label" id="discord-sync-label">SYNCING TO DISCORD</span>
               <div class="status-preview" id="discord-status-preview">
                 Menunggu musik...
               </div>
@@ -256,6 +280,45 @@
             </form>
           </div>
 
+          <!-- How To Use Box -->
+          <div
+            class="account-card instruction-card"
+            id="token-guide-box"
+            style="display: none"
+          >
+            <div class="card-header">
+              <h4 class="card-title">Cara Mendapatkan Token Discord</h4>
+              <button type="button" class="text-link-btn" id="btn-close-guide">Tutup</button>
+            </div>
+            <ol class="guide-steps">
+              <li>Buka Discord di web browser (Brave/Chrome) dan login.</li>
+              <li>
+                Tekan tombol F12 untuk membuka <strong>Developer Tools</strong>.
+              </li>
+              <li>
+                Masuk ke tab <strong>Console</strong> (ketik <code>allow pasting</code> lalu Enter jika diminta).
+              </li>
+              <li>
+                Klik <strong>Salin Kode</strong>, tempel di Console, lalu tekan Enter:
+                <div class="code-snippet-box">
+                  <div class="code-snippet-toolbar">
+                    <span class="code-snippet-label">Console Script</span>
+                    <button type="button" class="copy-code-btn" id="btn-copy-token-code">
+                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg>
+                      <span id="copy-token-code-label">Salin Kode</span>
+                    </button>
+                  </div>
+                  <pre
+                    class="code-snippet"
+                  ><code id="token-console-snippet">(()=&gt;{if(typeof webpackChunkdiscord_app==="undefined")return console.error("Buka di tab Discord!");let t=null,f=null;const w=console.warn;console.warn=()=&gt;{};try{const c=v=&gt;{try{if(!v||(typeof v!=="object"&amp;&amp;typeof v!=="function"))return;let h=false;for(let p=v;p&amp;&amp;p!==Object.prototype&amp;&amp;p!==Function.prototype;p=Object.getPrototypeOf(p))if(Object.prototype.hasOwnProperty.call(p,"getToken")){h=true;break}if(!h||typeof v.getToken!=="function")return;const r=v.getToken();if(typeof r==="string"&amp;&amp;r.length&gt;20){if(/^([\w-]{20,}\.[\w-]{6,}\.[\w-]{20,}|mfa\.[\w-]{20,})$/.test(r))t=r;else if(!f)f=r}}catch{}};webpackChunkdiscord_app.push([[Date.now()],{},e=&gt;{for(const i in e.c){if(t)break;try{const x=e.c[i]?.exports;if(!x||(typeof x!=="object"&amp;&amp;typeof x!=="function"))continue;c(x);if(t)break;for(const k of Object.keys(x)){try{c(x[k])}catch{}if(t)break}}catch{}}}]);webpackChunkdiscord_app.pop()}finally{console.warn=w}const res=t||f;if(!res)return console.error("Token tidak ditemukan! Pastikan sudah login di Discord.");let ok=false;try{if(typeof copy==="function"){copy(res);ok=true}}catch{}if(!ok){try{const a=document.createElement("textarea");a.value=res;document.body.appendChild(a);a.select();ok=document.execCommand("copy");a.remove()}catch{}}console.log("%cToken Anda"+(ok?" (Otomatis disalin ke Clipboard!)":"")+": %c"+res,"color:#10b981;font-size:14px;font-weight:bold;","color:#ef4444;font-size:14px;font-weight:bold;")})()</code></pre>
+                </div>
+              </li>
+              <li>
+                Token otomatis tersalin ke clipboard! Langsung tempel (<code>Ctrl+V</code>) ke kolom <strong>Discord User Token</strong> di atas.
+              </li>
+            </ol>
+          </div>
+
           <!-- Saved Profiles List -->
           <div class="account-card">
             <h3 class="pane-section-title">Daftar Akun Tersimpan</h3>
@@ -332,10 +395,10 @@
 
             <div class="settings-row">
               <div class="setting-desc">
-                <span class="setting-name">Romanisasi Lirik Asia</span>
+                <span class="setting-name">Romanisasi Lirik</span>
                 <span class="setting-sub"
-                  >Ubah lirik Jepang/Cina/Korea ke Romaji/Pinyin/Romanisasi
-                  secara online</span
+                  >Ubah lirik Jepang, Mandarin, Korea &amp; Rusia ke alfabet
+                  Latin</span
                 >
               </div>
               <label class="switch-toggle">
@@ -346,22 +409,55 @@
 
             <div class="settings-row">
               <div class="setting-desc">
+                <span class="setting-name">Terjemahan Lirik</span>
+                <span class="setting-sub"
+                  >Terjemahkan arti lirik ke Bahasa Indonesia atau Inggris</span
+                >
+              </div>
+              <select class="setting-select" id="setting-translation-lang">
+                <option value="off" selected>Nonaktif</option>
+                <option value="id">Bahasa Indonesia</option>
+                <option value="en">English (Inggris)</option>
+              </select>
+            </div>
+
+            <div
+              class="settings-row"
+              id="row-translation-mode"
+              style="display: none"
+            >
+              <div class="setting-desc">
+                <span class="setting-name">Tampilan Terjemahan</span>
+                <span class="setting-sub"
+                  >Atur tampilan lirik asli &amp; terjemahan di UI dan Discord</span
+                >
+              </div>
+              <select class="setting-select" id="setting-translation-mode">
+                <option value="bilingual" selected>Lirik + Terjemahan</option>
+                <option value="replace">Terjemahan Saja</option>
+                <option value="ui_only">UI Saja (Discord Asli)</option>
+              </select>
+            </div>
+
+            <div class="settings-row">
+              <div class="setting-desc">
                 <span class="setting-name">Emoji Status</span>
                 <span class="setting-sub"
                   >Emoji yang ditampilkan di samping lirik</span
                 >
               </div>
-              <div class="emoji-select-wrapper" style="display: flex; flex-direction: column; align-items: flex-end; gap: 6px;">
+              <div class="emoji-select-wrapper">
                 <select class="setting-select" id="setting-emoji">
-                  <option value="🎵">🎵 Nada Musik</option>
+                  <option value="">Tanpa Emoji (Kosong)</option>
+                  <option value="🎵" selected>🎵 Nada Musik</option>
                   <option value="🎶">🎶 Nada Ganda</option>
                   <option value="🎤">🎤 Mikrofon</option>
                   <option value="🎧">🎧 Headphone</option>
-                  <option value="💜">💜 Hati Ungu</option>
+                  <option value="💿">💿 Piringan Musik</option>
                   <option value="✨">✨ Kilauan</option>
                   <option value="custom">Custom...</option>
                 </select>
-                <input type="text" id="setting-emoji-custom" class="setting-select" placeholder="Emoji..." style="display: none; width: 60px; text-align: center;" maxlength="10" />
+                <input type="text" id="setting-emoji-custom" class="setting-select emoji-custom-input" placeholder="Ketik emoji" style="display: none;" maxlength="10" />
               </div>
             </div>
           </div>
@@ -436,35 +532,6 @@
               </p>
             </div>
           </div>
-
-          <!-- How To Use Modal-like Box -->
-          <div
-            class="settings-card instruction-card"
-            id="token-guide-box"
-            style="display: none"
-          >
-            <div class="card-header">
-              <h4 class="card-title">Cara Mendapatkan Token Discord</h4>
-              <button class="text-link-btn" id="btn-close-guide">Tutup</button>
-            </div>
-            <ol class="guide-steps">
-              <li>Buka Discord di web browser (Brave/Chrome) dan login.</li>
-              <li>
-                Tekan tombol F12 untuk membuka <strong>Developer Tools</strong>.
-              </li>
-              <li>Masuk ke tab <strong>Console</strong>.</li>
-              <li>
-                Salin dan tempel kode berikut, lalu tekan Enter:
-                <pre
-                  class="code-snippet"
-                ><code>(webpackChunkdiscord_app ? webpackChunkdiscord_app.push([[''], {}, e => { for (const n in e.c) if (e.c[n].exports && e.c[n].exports.default && e.c[n].exports.default.getToken) console.log("%cToken Anda: %c" + e.c[n].exports.default.getToken(), "color: green; font-size: 14px;", "color: red; font-size: 14px; font-weight: bold;") }]) : console.error("Buka di tab Discord!"))</code></pre>
-              </li>
-              <li>
-                Salin teks merah token Anda dan simpan ke kolom tambah akun di
-                ekstensi ini.
-              </li>
-            </ol>
-          </div>
         </section>
       </main>
     </div>
@@ -476,7 +543,7 @@
         <p class="modal-message" id="confirm-message">Apakah Anda yakin?</p>
         <div class="modal-actions">
           <button id="btn-confirm-cancel" class="action-btn">Batal</button>
-          <button id="btn-confirm-ok" class="primary-submit-btn" style="margin-top: 0; padding: 6px 16px;">Ya, Lanjutkan</button>
+          <button id="btn-confirm-ok" class="primary-submit-btn modal-confirm-btn">Ya, Lanjutkan</button>
         </div>
       </div>
     </div>
