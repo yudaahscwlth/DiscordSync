@@ -464,6 +464,10 @@ function updateLyricsUI(activeLyric, lyricsState) {
   const emojiPrefix = emoji ? `${emoji} ` : '';
   const showArtist = document.getElementById('setting-show-artist').checked;
   const translationLang = document.getElementById('setting-translation-lang')?.value || 'off';
+  // Reserve the translation slot only when translations are actually on,
+  // so the lyrics card keeps one fixed height either way.
+  const lyricsViewer = document.getElementById('lyrics-viewer');
+  if (lyricsViewer) lyricsViewer.classList.toggle('show-translation', translationLang !== 'off');
   const translationMode = document.getElementById('setting-translation-mode')?.value || 'bilingual';
   const songArtist = document.getElementById('track-artist').textContent;
   const songTitle = document.getElementById('track-title').textContent;

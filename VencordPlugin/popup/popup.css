@@ -560,6 +560,20 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
   opacity: 0.78;
 }
 
+/* Fixed-height lyric slots: every line occupies exactly one fixed size, so
+   the lyrics card never resizes (and never looks like it blinks) when the
+   lines change. Prev/next are a single line with an ellipsis. */
+.lyric-line.previous,
+.lyric-line.next {
+  height: 18px;
+  line-height: 18px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .lyric-line.active {
   font-size: 14px;
   font-weight: 700;
@@ -578,18 +592,31 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
 }
 
 .lyric-translation {
+  display: none;
+}
+
+/* Translation slot, only when the translation setting is on: a fixed 1-line
+   slot that stays reserved even for lines without a translation, so the card
+   never resizes mid-song. (Translations are off by default, so the slot is
+   not taking up space for nothing.) */
+#lyrics-viewer.show-translation .lyric-translation {
+  display: block;
   margin-top: 5px;
   padding-top: 5px;
   border-top: 1px solid rgba(20, 20, 20, 0.1);
   font-size: 11.5px;
   font-weight: 450;
-  line-height: 1.4;
+  line-height: 16px;
+  height: 22px;
+  box-sizing: border-box;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   letter-spacing: -0.005em;
   color: var(--text-secondary);
 }
-
-.lyric-translation:empty {
-  display: none;
+#lyrics-viewer.show-translation .lyric-translation:empty {
+  visibility: hidden;
 }
 
 .sync-discord-status {
@@ -1352,6 +1379,17 @@ input:checked + .switch-slider::before {
   background: transparent;
   border: none;
   padding: 6px;
+  /* Fixed 2-line slot (18px x 1.45 = ~26px per line, + 12px padding):
+     a 1-line lyric and a 2-line lyric now take exactly the same space. */
+  height: 66px;
+  box-sizing: border-box;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-box-pack: center;
+  -webkit-box-align: center;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 .about-info p:first-child strong {
   display: inline-block;
