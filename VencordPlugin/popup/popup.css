@@ -244,9 +244,11 @@ body {
   font-size: 13px;
 }
 
-/* Tabs sit inside <main> now. On Dashboard they merge with the song card below
-   into a single card; on Akun/Pengaturan they stay a standalone pill bar. */
-main.app-content:has(#tab-dashboard.active) .app-tabs {
+/* Tabs sit inside <main> now. On every tab they merge with the first card below
+   into a single card — Dashboard: song card, Akun: active profile card,
+   Pengaturan: sync options card. (The first card already holds its section
+   title inside it, so the join has no seam.) */
+main.app-content:has(.content-pane.active) .app-tabs {
   background: var(--bg-surface);
   border-color: rgba(255, 255, 255, 0.9);
   border-radius: 16px 16px 0 0;
@@ -257,7 +259,9 @@ main.app-content:has(#tab-dashboard.active) .app-tabs {
   backdrop-filter: blur(20px) saturate(160%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
 }
-main.app-content:has(#tab-dashboard.active) .now-playing-card {
+main.app-content:has(#tab-dashboard.active) .now-playing-card,
+main.app-content:has(#tab-accounts.active) #active-account-card,
+main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of-type {
   border-radius: 0 0 16px 16px;
   border-top: none;
   box-shadow: 0 12px 28px rgba(20, 20, 20, 0.12);

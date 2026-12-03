@@ -432,7 +432,7 @@ async function triggerSongSync(song) {
     // Stop syncer for previous song
     syncer.stop();
 
-    const data = await chrome.storage.local.get(["settings"]);
+    const data = await chrome.storage.local.get(["settings", "syncEnabled"]);
     // Pausing sync only stops Discord status — lyrics keep loading & showing.
     // (The old code deleted lyricsState here, which blanked the popup.)
     if (isStale()) {
@@ -577,7 +577,8 @@ async function triggerSongSync(song) {
 
         await addLog("success", "🎵 Lagu instrumental (tanpa lirik).");
         if (isStale()) return;
-        if (statusClient.hasToken()) {
+        // Paused: never push "Instrumental" to Discord either.
+        if (statusClient.hasToken() && data.syncEnabled !== false) {
           if (!paused) {
             await statusClient.updateStatus("Instrumental", settings.emoji);
           } else {
@@ -833,6 +834,13 @@ async function processPlayerState(state) {
     }
   }
 
+  // Don't let a heartbeat with no cover wipe a cover the API lookup found:
+  // content.js sends cover:'' when the page has no art, which would erase the
+  // YouTube/iTunes/Deezer cover fillCoverFromApis attached moments earlier.
+  if (!state.cover && prevSong && songKey(prevSong) === songKey(state) && prevSong.cover) {
+    state.cover = prevSong.cover;
+  }
+
   // Always update current song state in storage so Now Playing & Resume Sync stay responsive
   await chrome.storage.local.set({ currentSong: state });
 
@@ -907,11 +915,16 @@ async function handleMessage(message, sender) {
         fillCoverFromApis(data.currentSong).catch(() => {});
       }
 
-      // Self-heal if popup opens while a song is active, sync is enabled, and lyrics were never fetched or SW slept
-      if (data.currentSong && data.syncEnabled !== false) {
+      // Self-heal if popup opens while a song is active and lyrics were never
+      // fetched or the SW slept. NOT gated on syncEnabled: pausing only stops
+      // Discord status — without this, opening the popup while paused left the
+      // lyrics stuck on "Mempersiapkan lirik lagu..." forever.
+      if (data.currentSong) {
         if (
           (!data.lyricsState ||
-            data.lyricsState.songKey !== songKey(data.currentSong)) &&
+            data.lyricsState.songKey !== songKey(data.currentSong) ||
+            (data.lyricsState.loading &&
+              inFlightSongKey !== songKey(data.currentSong))) &&
           inFlightSongKey !== songKey(data.currentSong)
         ) {
           triggerSongSync(data.currentSong).catch((err) =>
@@ -1098,11 +1111,47 @@ async function handleMessage(message, sender) {
 
       if (enabled) {
         await addLog("info", "Sinkronisasi lirik diaktifkan.");
-        const songData = await chrome.storage.local.get(["currentSong"]);
-        if (songData.currentSong) {
-          ensureLyricsAndSync(songData.currentSong).catch((err) =>
+        const songData = await chrome.storage.local.get([
+          "currentSong",
+          "lyricsState",
+          "activeLyric",
+          "settings",
+        ]);
+        const song = songData.currentSong;
+        if (song) {
+          ensureLyricsAndSync(song).catch((err) =>
             console.error("[Background] ensureLyricsAndSync failed:", err),
           );
+          // Restore the current line to Discord immediately instead of waiting
+          // for the next line change (the ticker keeps running while paused,
+          // so syncPosition alone would not emit anything).
+          const l = songData.lyricsState;
+          const settings = { ...DEFAULT_SETTINGS, ...(songData.settings || {}) };
+          if (
+            statusClient.hasToken() &&
+            !song.paused &&
+            l &&
+            l.songKey === songKey(song) &&
+            !l.loading &&
+            !l.notFound
+          ) {
+            if (l.instrumental) {
+              statusClient
+                .updateStatus("Instrumental", settings.emoji)
+                .catch(() => {});
+            } else if (
+              songData.activeLyric &&
+              !songData.activeLyric.isIntro &&
+              songData.activeLyric.text
+            ) {
+              statusClient
+                .updateStatus(
+                  buildDiscordStatusText(songData.activeLyric, song, settings),
+                  settings.emoji,
+                )
+                .catch(() => {});
+            }
+          }
         }
       } else {
         // Pausing only stops Discord status — the lyric ticker and the popup
@@ -1168,11 +1217,7 @@ async function handleMessage(message, sender) {
         }
       }
 
-      if (
-        currentSong &&
-        prevData.syncEnabled !== false &&
-        !isSourceDisabled
-      ) {
+      if (currentSong && !isSourceDisabled) {
         const romajiChanged =
           prevSettings.romajiTranslation !== fullSettings.romajiTranslation;
         const translationChanged =
@@ -1188,7 +1233,11 @@ async function handleMessage(message, sender) {
           triggerSongSync(currentSong).catch((err) => {
             console.error("[Background] Error re-triggering sync:", err);
           });
-        } else if (!currentSong.paused && statusClient.hasToken()) {
+        } else if (
+          prevData.syncEnabled !== false &&
+          !currentSong.paused &&
+          statusClient.hasToken()
+        ) {
           // Apply new emoji / showArtist setting immediately on Discord without re-fetching lyrics
           if (prevData.lyricsState.instrumental) {
             statusClient
@@ -1256,6 +1305,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         );
         syncGeneration++;
         inFlightSongKey = null;
+        lastCoverLookupKey = "";
         syncer.stop();
         if (statusClient.hasToken()) {
           await statusClient.clearStatus(isClosed);

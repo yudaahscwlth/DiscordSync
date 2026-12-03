@@ -1026,7 +1026,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // Smooth 150ms foreground ticker so synced lyrics advance on the exact millisecond while Popup is open
 setInterval(() => {
   updateProgress(latestSong);
-  if (!currentSyncEnabled || !latestSong || latestSong.paused) return;
+  // The ticker advances the displayed lyric even while Discord sync is paused.
+  if (!latestSong || latestSong.paused) return;
   if (!latestLyricsState || !latestLyricsState.syncedLyrics) return;
 
   const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
