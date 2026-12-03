@@ -445,8 +445,52 @@ function updateSyncButtonState() {
   }
 }
 
-// Update Lyrics visualization
+// Dynamic Island-style resize animation for the lyrics card.
+//
+// When the lyric lines change, the card's height can jump (1-line vs 2-line
+// current lyric, translation appearing/disappearing) — an instant jump reads
+// as a blink. Instead, animate the height with a springy ease (FLIP: measure
+// the height before and after the content update, then transition the
+// explicit height). Re-running mid-flight is safe: the current interpolated
+// height becomes the new start, and the stale transitionend handler is
+// removed first. Respects prefers-reduced-motion.
+let lyricsCardAnimEndHandler = null;
+function animateLyricsCardHeight(mutate) {
+  const card = document.querySelector('.lyrics-card');
+  if (!card) { mutate(); return; }
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { mutate(); return; }
+  const startHeight = card.offsetHeight;
+  mutate();
+  const endHeight = card.offsetHeight;
+  if (startHeight === endHeight) return;
+  if (lyricsCardAnimEndHandler) card.removeEventListener('transitionend', lyricsCardAnimEndHandler);
+  card.style.height = startHeight + 'px';
+  card.style.overflow = 'hidden';
+  void card.offsetHeight;
+  card.style.transition = 'height 380ms cubic-bezier(0.34, 1.3, 0.64, 1)';
+  card.style.height = endHeight + 'px';
+  const onEnd = (event) => {
+    if (event && event.propertyName !== 'height') return;
+    card.style.height = '';
+    card.style.transition = '';
+    card.style.overflow = '';
+    card.removeEventListener('transitionend', onEnd);
+    if (lyricsCardAnimEndHandler === onEnd) lyricsCardAnimEndHandler = null;
+  };
+  lyricsCardAnimEndHandler = onEnd;
+  card.addEventListener('transitionend', onEnd);
+  // Fallback in case transitionend never fires (tab hidden, etc.).
+  setTimeout(() => {
+    if (lyricsCardAnimEndHandler === onEnd) onEnd({ propertyName: 'height' });
+  }, 500);
+}
+
 function updateLyricsUI(activeLyric, lyricsState) {
+  animateLyricsCardHeight(() => updateLyricsUIInner(activeLyric, lyricsState));
+}
+
+// Update Lyrics visualization
+function updateLyricsUIInner(activeLyric, lyricsState) {
   const prevEl = document.getElementById('lyric-prev');
   const currentEl = document.getElementById('lyric-current');
   const transEl = document.getElementById('lyric-translation');
