@@ -56,13 +56,11 @@
 }
 
 html {
-  background: #e9e4f7;
-  border-radius: 16px;
+  background: transparent;
 }
 
 body {
   font-family: var(--font-sans);
-  border-radius: 16px;
   /* Chrome popups are opaque windows — transparent here renders WHITE, so the
      glass has nothing to blur. The colourful backdrop lives inside the popup
      instead (v3 mockup look); the frosted cards blur this, not the page. */
