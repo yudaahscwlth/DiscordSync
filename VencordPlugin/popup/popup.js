@@ -402,18 +402,17 @@ function updateNowPlaying(song) {
 }
 
 // Update Pin Lyrics Button label and active state
+// Pin button is icon-only now (Askelad, 2026-12-03 — "hapus teks pin, jadi
+// hanya icon pin aja"). The title tooltip still says what it does.
 function updatePinButtonState() {
   const pinBtn = document.getElementById('btn-pin-lyrics');
-  const labelEl = document.getElementById('pin-lyrics-label');
-  if (!pinBtn || !labelEl) return;
+  if (!pinBtn) return;
 
   if (isPipActive) {
     pinBtn.classList.add('pinned');
-    labelEl.textContent = 'Unpin';
     pinBtn.title = 'Tutup jendela lirik mengambang';
   } else {
     pinBtn.classList.remove('pinned');
-    labelEl.textContent = 'Pin';
     pinBtn.title = 'Sematkan lirik mengambang di atas aplikasi lain (Always on Top)';
   }
 }
@@ -449,8 +448,9 @@ function updateSyncButtonState() {
 // Cap the lyrics card so its bottom never passes the pane's bottom margin
 // (16px). Measured live — the now-playing card's height varies with the song
 // title — so the cap stays correct whatever is above it. Skipped while the
-// dashboard is hidden (zero rects would compute a wrong cap). The 190px
-// floor is the card's own minimum: 108px lines area + pill + padding.
+// dashboard is hidden (zero rects would compute a wrong cap). The 140px
+// floor is the card's own minimum: 108px lines area + padding (the Discord
+// pill is gone, so there is no pill height in it anymore).
 function capLyricsCardHeight() {
   const card = document.querySelector('.lyrics-card');
   const pane = document.getElementById('tab-dashboard');
@@ -459,7 +459,7 @@ function capLyricsCardHeight() {
   if (paneRect.height === 0) return;
   const bottomMargin = 16;
   const max = Math.floor(paneRect.bottom - card.getBoundingClientRect().top - bottomMargin);
-  card.style.maxHeight = Math.max(190, max) + 'px';
+  card.style.maxHeight = Math.max(140, max) + 'px';
 }
 
 // When the lyrics card is capped and the lines scroll inside it, keep the
@@ -525,7 +525,10 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
   const nextEl = document.getElementById('lyric-next');
   const badge = document.getElementById('lyrics-sync-type');
   const syncLabel = document.getElementById('discord-sync-label');
-  const preview = document.getElementById('discord-status-preview');
+  // The Discord status pill was removed (Askelad, 2026-12-03 — "hapus aja pill
+  // discord agar lebih lega"), so there is no preview element anymore. The
+  // assignments below write to a dummy instead of throwing.
+  const preview = document.getElementById('discord-status-preview') || {};
 
   if (transEl) transEl.textContent = '';
 
