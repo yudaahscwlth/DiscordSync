@@ -1183,13 +1183,16 @@
   // (see popup.css v30) so the glass is not doubled. Close + drag are small
   // dark buttons overlapping the top corners, so they read on any page.
   const PANEL_CSS = `
-    .ls-wrap { position: relative; width: 420px; display: flex; flex-direction: column; gap: 10px; }
+    .ls-wrap { position: relative; width: 420px; display: flex; flex-direction: column; gap: 10px; isolation: isolate; }
     .ls-frame-card { display: block; width: 420px; border: 0; background: rgba(255, 255, 255, 0.12);
       backdrop-filter: blur(24px) saturate(160%);
       -webkit-backdrop-filter: blur(24px) saturate(160%);
-      /* v33: own compositing layer — stops the backdrop-filter seam/tear
+      /* v33+v34: own compositing layer — stops the backdrop-filter seam/tear
          that blinked across the lyrics card's top area on every resize. */
       will-change: transform;
+      transform: translateZ(0);
+      /* v34: resize smoothly instead of jumping on every lyric change. */
+      transition: height 0.18s ease-out;
       border: 1px solid rgba(255, 255, 255, 0.30);
       border-radius: 18px;
       box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
