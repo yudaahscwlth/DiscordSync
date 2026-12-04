@@ -366,10 +366,11 @@ async function init() {
 function addLog(type, message) {
   logQueue = logQueue
     .then(async () => {
-      const time = new Date().toLocaleTimeString("id-ID", {
+      const time = new Date().toLocaleTimeString("en-US", {
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
+        hour12: false,
       });
       const logEntry = { time, type, message };
 
@@ -396,7 +397,7 @@ statusClient.on("status-updated", async (result) => {
   } else {
     await addLog(
       "error",
-      `❌ Error: Gagal update status: ${result.error} (${result.text})`,
+      `❌ Error: Failed to update status: ${result.error} (${result.text})`,
     );
   }
 });
@@ -469,7 +470,7 @@ async function disconnectActive() {
   ]);
   await addLog(
     "info",
-    "Akun Discord diputuskan (sinkronisasi lirik lokal tetap berjalan).",
+    "Discord account disconnected (local lyrics sync remains active).",
   );
 }
 
@@ -514,7 +515,7 @@ async function triggerSongSync(song) {
 
     const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
 
-    await addLog("info", `Mencari lirik: "${song.title}" - ${song.artist}`);
+    await addLog("info", `Searching lyrics: "${song.title}" - ${song.artist}`);
     const result = await fetcher.fetchLyrics(
       song.title,
       song.artist,
@@ -597,8 +598,8 @@ async function triggerSongSync(song) {
 
         if (transLang !== "off") {
           const langLabel =
-            transLang === "id" ? "Bahasa Indonesia" : "Bahasa Inggris";
-          await addLog("info", `🌐 Terjemahan aktif: ${langLabel}.`);
+            transLang === "id" ? "Indonesian" : "English";
+          await addLog("info", `🌐 Translation active: ${langLabel}.`);
           if (isStale()) return;
         }
       }
@@ -629,7 +630,7 @@ async function triggerSongSync(song) {
           .sendMessage({ type: "LYRICS_LOADED", lyricsState: lState })
           .catch(() => {});
 
-        await addLog("success", "🎵 Lagu instrumental (tanpa lirik).");
+        await addLog("success", "🎵 Instrumental track (no lyrics).");
         if (isStale()) return;
         // Paused: never push "Instrumental" to Discord either.
         if (statusClient.hasToken() && data.syncEnabled !== false) {
@@ -649,7 +650,7 @@ async function triggerSongSync(song) {
           .sendMessage({ type: "LYRICS_LOADED", lyricsState: lState })
           .catch(() => {});
 
-        await addLog("success", "✅ Lirik sinkron ditemukan.");
+        await addLog("success", "✅ Synced lyrics found.");
         if (isStale()) return;
         if (!paused) {
           syncer.start(position);
@@ -674,7 +675,7 @@ async function triggerSongSync(song) {
           .sendMessage({ type: "LYRICS_LOADED", lyricsState: lState })
           .catch(() => {});
 
-        await addLog("success", "ℹ️ Lirik teks biasa ditemukan.");
+        await addLog("success", "ℹ️ Plain text lyrics found.");
         if (isStale()) return;
         if (!paused) {
           syncer.start();
@@ -692,7 +693,7 @@ async function triggerSongSync(song) {
         }
       }
     } else {
-      await addLog("error", `❌ Lirik tidak ditemukan untuk "${song.title}".`);
+      await addLog("error", `❌ Lyrics not found for "${song.title}".`);
       if (isStale()) return;
       const notFoundState = {
         songKey: key,
@@ -926,13 +927,13 @@ async function processPlayerState(state) {
   } else {
     if (prevSong && prevSong.paused !== state.paused) {
       if (state.paused) {
-        await addLog("info", "⏸️ Playback dijeda.");
+        await addLog("info", "⏸️ Playback paused.");
         syncer.stop();
         if (statusClient.hasToken()) {
           await statusClient.clearStatus();
         }
       } else {
-        await addLog("info", "▶️ Playback dilanjutkan.");
+        await addLog("info", "▶️ Playback resumed.");
       }
     }
     await ensureLyricsAndSync(state);
@@ -1051,13 +1052,13 @@ async function handleMessage(message, sender) {
     case "ADD_ACCOUNT": {
       const { name, token } = message;
       if (!name || !token)
-        return { success: false, error: "Nama dan token harus diisi." };
+        return { success: false, error: "Name and token are required." };
 
       const data = await chrome.storage.local.get(["accounts"]);
       const accounts = data.accounts || {};
       accounts[name] = token;
       await chrome.storage.local.set({ accounts });
-      await addLog("info", `Profil akun "${name}" berhasil ditambahkan.`);
+      await addLog("info", `Account profile "${name}" added.`);
       return { success: true, accounts };
     }
 
@@ -1077,7 +1078,7 @@ async function handleMessage(message, sender) {
       }
 
       await chrome.storage.local.set({ accounts });
-      await addLog("info", `Profil akun "${name}" berhasil dihapus.`);
+      await addLog("info", `Account profile "${name}" deleted.`);
       return { success: true, accounts, disconnected };
     }
 
@@ -1088,9 +1089,9 @@ async function handleMessage(message, sender) {
       const token = accounts[name];
 
       if (!token)
-        return { success: false, error: "Token akun tidak ditemukan." };
+        return { success: false, error: "Account token not found." };
 
-      await addLog("info", `Mencoba menyambungkan ke akun "${name}"...`);
+      await addLog("info", `Connecting to account "${name}"...`);
 
       const testClient = new DiscordStatus();
       testClient.setToken(token);
@@ -1113,7 +1114,7 @@ async function handleMessage(message, sender) {
 
         await addLog(
           "success",
-          `✅ Akun "${name}" tersambung! User: ${testResult.user.globalName || testResult.user.username}`,
+          `✅ Account "${name}" connected! User: ${testResult.user.globalName || testResult.user.username}`,
         );
 
         // Immediately sync current lyric to Discord if a song is playing (without wiping loaded lyrics)
@@ -1159,7 +1160,7 @@ async function handleMessage(message, sender) {
       } else {
         await addLog(
           "error",
-          `❌ Sambungan gagal ke "${name}": ${testResult.error}`,
+          `❌ Failed to connect to "${name}": ${testResult.error}`,
         );
         return { success: false, error: testResult.error };
       }
@@ -1175,7 +1176,7 @@ async function handleMessage(message, sender) {
       await chrome.storage.local.set({ syncEnabled: enabled });
 
       if (enabled) {
-        await addLog("info", "Sinkronisasi lirik diaktifkan.");
+        await addLog("info", "Lyrics sync enabled.");
         const songData = await chrome.storage.local.get([
           "currentSong",
           "lyricsState",
@@ -1221,7 +1222,7 @@ async function handleMessage(message, sender) {
       } else {
         // Pausing only stops Discord status — the lyric ticker and the popup
         // keep running, so the lyrics stay visible and keep advancing.
-        await addLog("info", "Sinkronisasi lirik dijeda.");
+        await addLog("info", "Lyrics sync paused.");
         if (statusClient.hasToken()) {
           await statusClient.clearStatus();
         }
@@ -1284,7 +1285,7 @@ async function handleMessage(message, sender) {
           await clearSongSession();
           await addLog(
             "info",
-            "Sumber media dinonaktifkan. Sinkronisasi dihentikan.",
+            "Media source disabled. Sync stopped.",
           );
         }
       }
@@ -1332,7 +1333,7 @@ async function handleMessage(message, sender) {
         }
       }
 
-      await addLog("info", "Pengaturan berhasil diperbarui.");
+      await addLog("info", "Settings updated.");
       return { success: true };
     }
 
@@ -1412,7 +1413,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   const data = await chrome.storage.local.get(["currentSong"]);
   if (data.currentSong && data.currentSong.tabId === tabId) {
-    await addLog("info", "Tab pemutar musik ditutup.");
+    await addLog("info", "Media player tab closed.");
     await clearSongSession();
   }
 });
@@ -1427,7 +1428,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
         changeInfo.url.includes("music.youtube.com") ||
         changeInfo.url.includes("youtube.com");
       if (!isMediaUrl) {
-        await addLog("info", "Tab berpindah halaman (bukan pemutar musik).");
+        await addLog("info", "Tab navigated away from media player.");
         await clearSongSession();
       }
     }
@@ -1463,10 +1464,10 @@ chrome.runtime.onStartup.addListener(async () => {
     ]);
     await addLog(
       "info",
-      "Aplikasi dimulai. Sesi sebelumnya telah di-reset (Pengaturan Reset Sesi Aktif).",
+      "Extension started. Previous session reset (Reset Session on Close enabled).",
     );
   } else {
-    await addLog("info", "Aplikasi dimulai. Sesi sebelumnya dipertahankan.");
+    await addLog("info", "Extension started. Previous session restored.");
   }
   injectContentScriptsToOpenTabs().catch(() => {});
 });
@@ -1485,7 +1486,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
         "lyricsState",
         "activeLyric",
       ]);
-      await addLog("info", "Ekstensi dipasang/diperbarui. Sesi di-reset.");
+      await addLog("info", "Extension installed/updated. Session reset.");
     }
   }
   injectContentScriptsToOpenTabs().catch(() => {});

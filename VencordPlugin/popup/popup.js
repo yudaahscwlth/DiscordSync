@@ -1,4 +1,4 @@
-// Lyric Sync Popup Handler
+// Vireo Popup Handler
 
 // Panel mode: when this page runs inside the floating in-page panel
 // (iframe src popup.html?panel=1), the painted backdrop must go transparent
@@ -247,10 +247,10 @@ if (copySnippetBtn) {
     }
     if (copied) {
       copySnippetBtn.classList.add('copied');
-      if (labelEl) labelEl.textContent = 'Tersalin!';
+      if (labelEl) labelEl.textContent = 'Copied!';
       setTimeout(() => {
         copySnippetBtn.classList.remove('copied');
-        if (labelEl) labelEl.textContent = 'Salin Kode';
+        if (labelEl) labelEl.textContent = 'Copy Code';
       }, 1500);
     }
   });
@@ -262,7 +262,7 @@ function renderLogs(logs) {
   container.innerHTML = '';
   
   if (!logs || logs.length === 0) {
-    container.innerHTML = '<div class="log-item info"><span class="log-time">--:--:--</span><span class="log-text">Tidak ada log aktivitas.</span></div>';
+    container.innerHTML = '<div class="log-item info"><span class="log-time">--:--:--</span><span class="log-text">No activity logs.</span></div>';
     return;
   }
 
@@ -294,7 +294,7 @@ function renderSavedProfiles(accounts, activeAccount) {
   const accountNames = Object.keys(accounts);
   
   if (accountNames.length === 0) {
-    container.innerHTML = '<p class="empty-list-text">Tidak ada akun tersimpan.</p>';
+    container.innerHTML = '<p class="empty-list-text">No saved accounts.</p>';
     reportPanelPartHeight();
     return;
   }
@@ -314,7 +314,7 @@ function renderSavedProfiles(accounts, activeAccount) {
     
     const statusEl = document.createElement('span');
     statusEl.className = `item-status ${isCurrent ? 'active-label' : ''}`;
-    statusEl.textContent = isCurrent ? 'Tersambung' : 'Tersimpan';
+    statusEl.textContent = isCurrent ? 'Connected' : 'Saved';
     
     info.appendChild(nameEl);
     info.appendChild(statusEl);
@@ -325,17 +325,17 @@ function renderSavedProfiles(accounts, activeAccount) {
     const connectBtn = document.createElement('button');
     if (isCurrent) {
       connectBtn.className = 'disconnect-action-btn';
-      connectBtn.textContent = 'Putuskan';
+      connectBtn.textContent = 'Disconnect';
       connectBtn.addEventListener('click', disconnectAccountSession);
     } else {
       connectBtn.className = 'connect-action-btn';
-      connectBtn.textContent = 'Sambungkan';
+      connectBtn.textContent = 'Connect';
       connectBtn.addEventListener('click', () => connectAccount(name));
     }
     
     const deleteBtn = document.createElement('button');
     deleteBtn.className = 'delete-action-btn';
-    deleteBtn.textContent = 'Hapus';
+    deleteBtn.textContent = 'Delete';
     deleteBtn.addEventListener('click', () => deleteAccount(name));
     
     actions.appendChild(connectBtn);
@@ -394,15 +394,15 @@ function renderActiveProfile(activeAccount, activeUser) {
     }
 
     nameEl.textContent = activeUser.globalName || activeUser.username;
-    statusEl.textContent = `Profil: ${activeAccount}`;
+    statusEl.textContent = `Profile: ${activeAccount}`;
     if (disconnectBtn) disconnectBtn.style.display = 'block';
 
     // Set Discord status indicator to online
     setIndicator('discord', true);
   } else {
     avatarPlaceholder.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg>';
-    nameEl.textContent = 'Belum Terhubung';
-    statusEl.textContent = 'Hubungkan token Discord untuk memulai';
+    nameEl.textContent = 'Not Connected';
+    statusEl.textContent = 'Connect a Discord token to get started';
     if (disconnectBtn) disconnectBtn.style.display = 'none';
 
     // Set Discord status indicator to offline
@@ -478,7 +478,7 @@ function updateNowPlaying(song) {
       coverContainer.classList.remove('has-cover');
       coverImg.removeAttribute('src');
     }
-    source.textContent = `DIPUTAR DI: ${song.domain.replace('www.', '').toUpperCase()}`;
+    source.textContent = `PLAYING ON: ${song.domain.replace('www.', '').toUpperCase()}`;
     
     setIndicator('media', !song.paused);
     
@@ -498,9 +498,9 @@ function updateNowPlaying(song) {
   } else {
     coverContainer.classList.remove('has-cover');
     coverImg.removeAttribute('src');
-    title.textContent = 'Tidak ada musik terdeteksi';
-    artist.textContent = 'Putar lagu di Spotify Web, YT Music, atau YouTube';
-    source.textContent = 'TIDAK ADA LAGU';
+    title.textContent = 'No music detected';
+    artist.textContent = 'Play a song on Spotify Web, YT Music, or YouTube';
+    source.textContent = 'NO SONG';
     setIndicator('media', false);
     toggleBtn.disabled = true;
     if (playPauseBtn) {
@@ -531,10 +531,10 @@ function updatePinButtonState() {
 
   if (isPipActive) {
     pinBtn.classList.add('pinned');
-    pinBtn.title = 'Tutup jendela lirik mengambang';
+    pinBtn.title = 'Close floating lyrics window';
   } else {
     pinBtn.classList.remove('pinned');
-    pinBtn.title = 'Sematkan lirik mengambang di atas aplikasi lain (Always on Top)';
+    pinBtn.title = 'Pin floating lyrics on top of other apps (Always on Top)';
   }
 }
 
@@ -683,44 +683,44 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
   const translationMode = document.getElementById('setting-translation-mode')?.value || 'bilingual';
   const songArtist = document.getElementById('track-artist').textContent;
   const songTitle = document.getElementById('track-title').textContent;
-  const hasSong = songTitle && songTitle !== 'Tidak ada musik terdeteksi';
+  const hasSong = songTitle && songTitle !== 'No music detected';
 
   if (syncLabel) {
     if (!currentSyncEnabled) {
-      setTextIfChanged(syncLabel, 'SINKRONISASI DIJEDA');
+      setTextIfChanged(syncLabel, 'SYNC PAUSED');
     } else if (activeToken) {
       setTextIfChanged(syncLabel, 'SYNCING TO DISCORD');
     } else {
-      setTextIfChanged(syncLabel, 'PRATINJAU STATUS (DISCORD OFFLINE)');
+      setTextIfChanged(syncLabel, 'STATUS PREVIEW (DISCORD OFFLINE)');
     }
   }
 
   if (lyricsState) {
     if (lyricsState.loading) {
-      setTextIfChanged(badge, 'Mencari...');
+      setTextIfChanged(badge, 'Searching...');
       if (badge.className !== 'badge') badge.className = 'badge';
 
       setTextIfChanged(prevEl, '...');
-      setTextIfChanged(currentEl, 'Mencari lirik lagu...');
+      setTextIfChanged(currentEl, 'Searching for lyrics...');
       setTextIfChanged(transEl, '');
       setTextIfChanged(nextEl, '...');
       preview.textContent = !currentSyncEnabled
-        ? 'Sinkronisasi dijeda'
-        : `${emojiPrefix}Mengambil lirik...`;
+        ? 'Sync paused'
+        : `${emojiPrefix}Fetching lyrics...`;
       return;
     }
 
     if (lyricsState.notFound) {
-      setTextIfChanged(badge, 'Tidak Ditemukan');
+      setTextIfChanged(badge, 'Not Found');
       if (badge.className !== 'badge') badge.className = 'badge';
 
       setTextIfChanged(prevEl, '...');
-      setTextIfChanged(currentEl, 'Lirik tidak tersedia untuk lagu ini');
+      setTextIfChanged(currentEl, 'Lyrics not available for this song');
       setTextIfChanged(transEl, '');
       setTextIfChanged(nextEl, '...');
       preview.textContent = !currentSyncEnabled
-        ? 'Sinkronisasi dijeda'
-        : `${emojiPrefix}Lirik tidak ditemukan`;
+        ? 'Sync paused'
+        : `${emojiPrefix}Lyrics not found`;
       return;
     }
 
@@ -729,10 +729,10 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
       if (badge.className !== 'badge synced') badge.className = 'badge synced';
       
       setTextIfChanged(prevEl, '...');
-      setTextIfChanged(currentEl, '[Lagu Instrumental - Tanpa Lirik]');
+      setTextIfChanged(currentEl, '[Instrumental Track - No Lyrics]');
       setTextIfChanged(transEl, '');
       setTextIfChanged(nextEl, '...');
-      preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}Instrumental`;
+      preview.textContent = !currentSyncEnabled ? 'Sync paused' : `${emojiPrefix}Instrumental`;
       return;
     }
 
@@ -744,13 +744,13 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
     if (activeLyric && lyricsState.allLines && lyricsState.allLines.length > 0) {
       const { index, text, total, isIntro } = activeLyric;
       if (isIntro || index === -1) {
-        setTextIfChanged(currentEl, '♪ (Intro / Musik) ♪');
+        setTextIfChanged(currentEl, '♪ (Intro / Music) ♪');
         setTextIfChanged(transEl, '');
         setTextIfChanged(prevEl, '...');
         setTextIfChanged(nextEl, lyricsState.allLines[0] || '...');
         preview.textContent = !currentSyncEnabled
-          ? 'Sinkronisasi dijeda'
-          : (activeToken ? 'Menunggu bait pertama (status bersih)' : `${emojiPrefix}Menunggu bait pertama...`);
+          ? 'Sync paused'
+          : (activeToken ? 'Waiting for first verse (status clear)' : `${emojiPrefix}Waiting for first verse...`);
         return;
       }
 
@@ -767,7 +767,7 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
       if (changed) keepActiveLyricVisible();
       
       if (!currentSyncEnabled) {
-        preview.textContent = 'Sinkronisasi dijeda';
+        preview.textContent = 'Sync paused';
         return;
       }
 
@@ -775,7 +775,7 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
       if (translationLang !== 'off' && translationMode === 'bilingual' && activeTrans) {
         previewText = `${text} (${activeTrans})`;
       }
-      if (showArtist && hasSong && songArtist && songArtist !== 'Unknown Artist' && songArtist !== 'Putar lagu di Spotify Web, YT Music, atau YouTube') {
+      if (showArtist && hasSong && songArtist && songArtist !== 'Unknown Artist' && songArtist !== 'Play a song on Spotify Web, YT Music, or YouTube') {
         const withArtist = `${previewText} - ${songArtist}`;
         if (withArtist.length <= 128 || previewText.length > 120) {
           previewText = withArtist;
@@ -790,33 +790,33 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
         setTextIfChanged(currentEl, lyricsState.allLines[0]) |
         setTextIfChanged(transEl, firstTrans) |
         setTextIfChanged(nextEl, lyricsState.allLines[1] || '...');
-      preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}${lyricsState.allLines[0]}`;
+      preview.textContent = !currentSyncEnabled ? 'Sync paused' : `${emojiPrefix}${lyricsState.allLines[0]}`;
       if (changed) keepActiveLyricVisible();
     } else {
       setTextIfChanged(prevEl, '...');
-      setTextIfChanged(currentEl, 'Mempersiapkan sinkronisasi...');
+      setTextIfChanged(currentEl, 'Preparing sync...');
       setTextIfChanged(transEl, '');
       setTextIfChanged(nextEl, '...');
-      preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}Menyinkronkan...`;
+      preview.textContent = !currentSyncEnabled ? 'Sync paused' : `${emojiPrefix}Syncing...`;
     }
   } else {
-    setTextIfChanged(badge, hasSong ? 'Memuat...' : 'Tidak Ada');
+    setTextIfChanged(badge, hasSong ? 'Loading...' : 'None');
     if (badge.className !== 'badge') badge.className = 'badge';
     
     setTextIfChanged(prevEl, '...');
     setTextIfChanged(
       currentEl,
       hasSong
-        ? 'Mempersiapkan lirik lagu...'
-        : 'Lirik akan muncul di sini saat lagu diputar'
+        ? 'Preparing lyrics...'
+        : 'Lyrics will appear here when a song plays'
     );
     setTextIfChanged(transEl, '');
     setTextIfChanged(nextEl, '...');
     
     if (hasSong) {
-      preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}Menyiapkan sinkronisasi...`;
+      preview.textContent = !currentSyncEnabled ? 'Sync paused' : `${emojiPrefix}Preparing sync...`;
     } else {
-      preview.textContent = `${emojiPrefix}Menunggu musik...`;
+      preview.textContent = `${emojiPrefix}Waiting for music...`;
     }
   }
 }
@@ -893,7 +893,7 @@ async function connectAccount(name) {
     if (response && response.success) {
       loadState();
     } else {
-      alert(`Gagal terhubung: ${response ? response.error : 'Timeout/Error'}`);
+      alert(`Connection failed: ${response ? response.error : 'Timeout/Error'}`);
       loadState();
     }
   });
@@ -934,7 +934,7 @@ function showCustomConfirm(title, message) {
 
 // Delete Profile Account
 async function deleteAccount(name) {
-  const confirmed = await showCustomConfirm('Hapus Profil', `Apakah Anda yakin ingin menghapus profil "${name}"?`);
+  const confirmed = await showCustomConfirm('Delete Profile', `Are you sure you want to delete the profile "${name}"?`);
   if (confirmed) {
     chrome.runtime.sendMessage({ type: 'DELETE_ACCOUNT', name }, (response) => {
       if (response && response.success) {
@@ -971,7 +971,7 @@ document.getElementById('form-add-account').addEventListener('submit', (e) => {
 
 // Disconnect session helper
 async function disconnectAccountSession() {
-  const confirmed = await showCustomConfirm('Putuskan Koneksi', 'Apakah Anda yakin ingin memutuskan koneksi status Discord?');
+  const confirmed = await showCustomConfirm('Disconnect', 'Are you sure you want to disconnect your Discord status?');
   if (confirmed) {
     chrome.runtime.sendMessage({ type: 'DISCONNECT' }, (response) => {
       if (response && response.success) {
@@ -1190,7 +1190,7 @@ if (pinLyricsBtn) {
 document.getElementById('btn-clear-logs').addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'CLEAR_LOGS' }, (response) => {
     if (response && response.success) {
-      document.getElementById('log-console').innerHTML = '<div class="log-item info"><span class="log-time">--:--:--</span><span class="log-text">Log aktivitas dibersihkan.</span></div>';
+      document.getElementById('log-console').innerHTML = '<div class="log-item info"><span class="log-time">--:--:--</span><span class="log-text">Activity log cleared.</span></div>';
     }
   });
 });

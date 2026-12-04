@@ -1,5 +1,5 @@
 /**
- * Lyric Sync Content Script
+ * Vireo Content Script
  * - Detects song playback accurately across YouTube Music, Spotify Web, and YouTube
  * - Hosts the Modern Free-Resizable Always-On-Top Synced Lyrics Window (Document Picture-in-Picture)
  *   with zero inner box/header clutter, zero video-control overlays, and 4-way independent resize
@@ -727,7 +727,7 @@
 
   function buildPiPDom(win) {
     const doc = win.document;
-    doc.title = 'Lyric Sync';
+    doc.title = 'Vireo';
 
     // Optional Google Font enhancement in separate <link> so strict CSP never affects PIP_CSS
     try {
@@ -751,7 +751,7 @@
 
     const activeLine = doc.createElement('div');
     activeLine.className = 'lyric-active is-muted';
-    activeLine.textContent = 'Menyiapkan lirik...';
+    activeLine.textContent = 'Preparing lyrics...';
 
     const transLine = doc.createElement('div');
     transLine.className = 'lyric-trans';
@@ -792,13 +792,13 @@
     const paused = !!timing.paused;
 
     if (!title) {
-      return { prev: '', active: 'Putar lagu untuk menampilkan lirik', trans: '', next: '', muted: true, paused: false };
+      return { prev: '', active: 'Play a song to display lyrics', trans: '', next: '', muted: true, paused: false };
     }
     if (!stateMatchesSong || cachedLyricsState.loading) {
-      return { prev: '', active: 'Mencari lirik...', trans: '', next: '', muted: true, paused };
+      return { prev: '', active: 'Searching for lyrics...', trans: '', next: '', muted: true, paused };
     }
     if (cachedLyricsState.notFound) {
-      return { prev: '', active: 'Lirik tidak tersedia', trans: '', next: '', muted: true, paused };
+      return { prev: '', active: 'Lyrics not available', trans: '', next: '', muted: true, paused };
     }
     if (cachedLyricsState.instrumental) {
       return { prev: '', active: '♪ Instrumental ♪', trans: '', next: '', muted: true, paused };
@@ -838,14 +838,14 @@
       const transLines = cachedLyricsState.translatedLines || [];
       return {
         prev: idx > 0 ? (lines[idx - 1] || '') : '',
-        active: cachedActiveLyric?.text || lines[0] || 'Memuat lirik...',
+        active: cachedActiveLyric?.text || lines[0] || 'Loading lyrics...',
         trans: cachedActiveLyric?.translation || transLines[idx] || '',
         next: lines[idx + 1] || '',
         muted: false,
         paused
       };
     }
-    return { prev: '', active: 'Menyiapkan sinkronisasi...', trans: '', next: '', muted: true, paused };
+    return { prev: '', active: 'Preparing sync...', trans: '', next: '', muted: true, paused };
   }
 
   function animateLyricTransition() {
@@ -1026,10 +1026,10 @@
     textWrap.className = 'prompt-text';
     const titleEl = document.createElement('span');
     titleEl.className = 'prompt-title';
-    titleEl.textContent = 'Klik untuk Pin Lirik (Always on Top)';
+    titleEl.textContent = 'Click to Pin Lyrics (Always on Top)';
     const subEl = document.createElement('span');
     subEl.className = 'prompt-sub';
-    subEl.textContent = 'Bebas atur ukuran atas, bawah, kiri, kanan';
+    subEl.textContent = 'Freely resize top, bottom, left, and right';
     textWrap.appendChild(titleEl);
     textWrap.appendChild(subEl);
 
@@ -1089,7 +1089,7 @@
     if (!('documentPictureInPicture' in window)) {
       return {
         success: false,
-        error: 'Browser Anda tidak mendukung fitur Document Picture-in-Picture.'
+        error: 'Your browser does not support Document Picture-in-Picture.'
       };
     }
 
@@ -1151,7 +1151,7 @@
         showPinGesturePrompt();
         return { success: false, needsGesture: true };
       }
-      return { success: false, error: msg || 'Gagal membuka jendela Pin.' };
+      return { success: false, error: msg || 'Failed to open pinned lyrics window.' };
     }
   }
 
@@ -1413,13 +1413,13 @@
     close.className = 'ls-corner ls-close';
     close.type = 'button';
     close.textContent = '✕';
-    close.title = 'Tutup panel';
+    close.title = 'Close panel';
     close.addEventListener('click', (e) => { e.stopPropagation(); hidePanel(); });
     const grip = document.createElement('button');
     grip.className = 'ls-corner ls-drag';
     grip.type = 'button';
     grip.textContent = '⠿';
-    grip.title = 'Seret untuk memindahkan panel';
+    grip.title = 'Drag to move panel';
     grip.addEventListener('mousedown', onPanelDragStart);
     panelFrames = {};
     panelCards = {};
@@ -1834,5 +1834,5 @@ function clickFirst(...selectors) {
   updateState(true);
   pollIntervalId = setInterval(() => updateState(false), 500);
 
-  console.log('[Lyric Sync] Content script active on:', window.location.hostname);
+  console.log('[Vireo] Content script active on:', window.location.hostname);
 })();
