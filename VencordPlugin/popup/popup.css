@@ -82,12 +82,153 @@ body {
   scrollbar-color: rgba(20, 20, 20, 0.3) transparent;
 }
 
-/* Panel mode (inside the floating in-page panel): the host page shows through
-   the iframe, so the painted backdrop must go — the glass cards sit over the
-   page, and the panel container's backdrop-filter does the real blurring. */
+/* ════════════════════════════════════════════════════════════════════════
+   PANEL MODE — dark-glass theme, 1:1 with the fill-12% mockup
+   (blur-test-fill12.html). The mockup's cards are translucent white 12%
+   with WHITE text; the light popup's cards are 60% white with DARK text.
+   In panel mode the popup flips to the mockup's theme: translucent cards,
+   white text, no white boxes. The tab-card join is also undone — the
+   mockup has a separate pill tab bar with a gap above the first card.
+   (fill 12% chosen to match the panel container; 22% is one value away.) */
 body.panel-mode {
   background: transparent;
   background-image: none;
+  --bg-surface: rgba(255, 255, 255, 0.12);
+  --bg-surface-raised: rgba(255, 255, 255, 0.16);
+  --bg-surface-recessed: rgba(255, 255, 255, 0.08);
+  --bg-hover: rgba(255, 255, 255, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.14);
+  --border-default: rgba(255, 255, 255, 0.22);
+  --border-strong: rgba(255, 255, 255, 0.30);
+  --border-focus: #ffffff;
+  --text-primary: #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.65);
+  --text-muted: rgba(255, 255, 255, 0.5);
+  --status-online: #22c55e;
+}
+
+/* Cards: mockup border 0.30 + soft dark shadow (not the light theme's
+   white 0.9 border and white inset highlight). */
+body.panel-mode .now-playing-card,
+body.panel-mode .lyrics-card,
+body.panel-mode .log-card,
+body.panel-mode .account-card,
+body.panel-mode .settings-card {
+  border-color: rgba(255, 255, 255, 0.30);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+
+/* Undo the tab-card join: separate pill tab bar (mockup .tabs) with a gap
+   above the first card, which becomes a standalone rounded card again. */
+body.panel-mode .app-tabs {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+}
+body.panel-mode main.app-content:has(.content-pane.active) .app-tabs {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  margin-bottom: 14px;
+  padding: 3px;
+  box-shadow: none;
+}
+body.panel-mode main.app-content:has(#tab-dashboard.active) .now-playing-card,
+body.panel-mode main.app-content:has(#tab-accounts.active) #active-account-card,
+body.panel-mode main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of-type {
+  border-radius: var(--radius-lg);
+  border-top: 1px solid rgba(255, 255, 255, 0.30);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+body.panel-mode .tab-btn {
+  color: rgba(255, 255, 255, 0.75);
+}
+body.panel-mode .tab-btn:hover {
+  color: #ffffff;
+}
+/* .tab-btn.active stays a white pill with dark text — that IS the mockup. */
+
+/* MEDIA / DISCORD indicator pills (mockup .pill). */
+body.panel-mode .indicator {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+/* Kicker above the track title: brighter red on dark glass (mockup). */
+body.panel-mode .card-subtitle {
+  color: #ff5a4e;
+}
+
+/* No-cover tile: translucent like the mockup's glass, red note kept. */
+body.panel-mode .cover-fallback {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.30);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* Transport buttons (mockup .ctrl): translucent, white icons; play is a
+   white 0.85 circle with a dark icon. */
+body.panel-mode .transport-btn {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.9);
+}
+body.panel-mode .transport-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.25);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+body.panel-mode .transport-btn.play-btn {
+  background: rgba(255, 255, 255, 0.85);
+  color: #141414;
+}
+body.panel-mode .transport-btn.play-btn:hover:not(:disabled) {
+  background: #ffffff;
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.35);
+}
+
+/* Progress track (mockup .prog); the fill stays solid brick red. */
+body.panel-mode .progress-track {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Hover states that hard-code dark colours in the light theme. */
+body.panel-mode .pause-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+body.panel-mode .action-btn:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+/* Active lyric: white bold text with a soft shadow (mockup .act) — no pill. */
+body.panel-mode .lyric-line.active {
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
+}
+
+/* Dropdown options would be white-on-white (light list + flipped text). */
+body.panel-mode .setting-select option {
+  background-color: #1a1a1a;
+}
+
+/* Input placeholder and the unchecked switch knob (both hard-code dark). */
+body.panel-mode .form-group input::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}
+body.panel-mode .switch-slider::before {
+  background-color: rgba(255, 255, 255, 0.85);
+}
+
+/* Synced badge: dark green text is unreadable on dark glass. */
+body.panel-mode .badge.synced {
+  color: #4ade80;
+}
+
+/* Token modal: a big white box would break the glass. */
+body.panel-mode .modal-card {
+  background: rgba(20, 20, 20, 0.85);
+  border-color: rgba(255, 255, 255, 0.30);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
 }
 
 /* The popup's own scrollbar slider is hidden — the floating slider looked
