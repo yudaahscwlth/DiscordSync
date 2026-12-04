@@ -1166,31 +1166,33 @@
   // mode (background.js onClicked); on non-music tabs the background injects
   // this content script first, then toggles.
   const PANEL_WIDTH = 420;
-  const PANEL_TITLEBAR_HEIGHT = 30;
+  const PANEL_MIN_VISIBLE = 40; // drag clamp: keep at least this much on screen
   let panelHost = null;
   let panelShadow = null;
   let panelOpen = false;
   let panelDrag = null;
 
+  // No title bar: the panel IS the popup UI (1:1 with the mockup) — its top
+  // edge is the popup's own header. Close + drag are small dark buttons
+  // overlapping the top corners, so they read on any page behind the panel.
   const PANEL_CSS = `
-    .ls-panel { width: 420px; height: 630px; border-radius: 18px; overflow: hidden;
+    .ls-wrap { position: relative; width: 420px; height: 600px; }
+    .ls-panel { width: 100%; height: 100%; border-radius: 18px; overflow: hidden;
       display: flex; flex-direction: column;
       background: rgba(255, 255, 255, 0.12);
       backdrop-filter: blur(24px) saturate(160%);
       -webkit-backdrop-filter: blur(24px) saturate(160%);
       border: 1px solid rgba(255, 255, 255, 0.30);
       box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
-    .ls-titlebar { height: 30px; flex-shrink: 0; display: flex; align-items: center; gap: 8px;
-      padding: 0 8px 0 14px; cursor: grab; user-select: none;
-      font: 600 12px Inter, -apple-system, "Segoe UI", sans-serif; color: #fafafa;
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); }
-    .ls-titlebar:active { cursor: grabbing; }
-    .ls-dot { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; flex-shrink: 0; }
-    .ls-close { margin-left: auto; width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
-      border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.10);
-      color: #fff; font-size: 12px; line-height: 1; cursor: pointer;
-      display: flex; align-items: center; justify-content: center; padding: 0; }
-    .ls-close:hover { background: rgba(255, 255, 255, 0.25); }
+    .ls-corner { position: absolute; top: -11px; width: 28px; height: 28px; border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(20, 20, 20, 0.75);
+      color: #fff; font-size: 13px; line-height: 1; cursor: pointer; z-index: 2;
+      display: flex; align-items: center; justify-content: center; padding: 0;
+      font-family: Inter, -apple-system, "Segoe UI", sans-serif; }
+    .ls-corner:hover { background: rgba(20, 20, 20, 0.9); }
+    .ls-close { right: -11px; }
+    .ls-drag { left: -11px; cursor: grab; font-size: 11px; letter-spacing: 1px; }
+    .ls-drag:active { cursor: grabbing; }
     .ls-frame { flex: 1; width: 100%; border: 0; background: transparent; display: block; }
   `;
 
@@ -1218,31 +1220,31 @@
     const shadow = host.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
     style.textContent = PANEL_CSS;
+    const wrap = document.createElement('div');
+    wrap.className = 'ls-wrap';
     const panel = document.createElement('div');
     panel.className = 'ls-panel';
-    const bar = document.createElement('div');
-    bar.className = 'ls-titlebar';
-    const dot = document.createElement('span');
-    dot.className = 'ls-dot';
-    const label = document.createElement('span');
-    label.textContent = 'Lyric Sync — Panel Melayang';
     const close = document.createElement('button');
-    close.className = 'ls-close';
+    close.className = 'ls-corner ls-close';
     close.type = 'button';
     close.textContent = '✕';
     close.title = 'Tutup panel';
     close.addEventListener('click', (e) => { e.stopPropagation(); hidePanel(); });
-    bar.appendChild(dot);
-    bar.appendChild(label);
-    bar.appendChild(close);
-    bar.addEventListener('mousedown', onPanelDragStart);
+    const grip = document.createElement('button');
+    grip.className = 'ls-corner ls-drag';
+    grip.type = 'button';
+    grip.textContent = '⠿';
+    grip.title = 'Seret untuk memindahkan panel';
+    grip.addEventListener('mousedown', onPanelDragStart);
     const frame = document.createElement('iframe');
     frame.className = 'ls-frame';
     frame.src = chrome.runtime.getURL('popup/popup.html?panel=1');
-    panel.appendChild(bar);
     panel.appendChild(frame);
+    wrap.appendChild(panel);
+    wrap.appendChild(close);
+    wrap.appendChild(grip);
     shadow.appendChild(style);
-    shadow.appendChild(panel);
+    shadow.appendChild(wrap);
     (document.body || document.documentElement).appendChild(host);
     panelHost = host;
     panelShadow = shadow;
@@ -1276,7 +1278,6 @@
 
   function onPanelDragStart(e) {
     if (e.button !== 0 || !panelHost) return;
-    if (e.target && e.target.closest && e.target.closest('.ls-close')) return;
     const rect = panelHost.getBoundingClientRect();
     // Switch from right-anchored to explicit left/top on first drag.
     panelHost.style.left = rect.left + 'px';
@@ -1291,7 +1292,7 @@
   function onPanelDragMove(e) {
     if (!panelDrag || !panelHost) return;
     const left = Math.max(-PANEL_WIDTH + 80, Math.min(window.innerWidth - 80, e.clientX - panelDrag.dx));
-    const top = Math.max(0, Math.min(window.innerHeight - PANEL_TITLEBAR_HEIGHT, e.clientY - panelDrag.dy));
+    const top = Math.max(0, Math.min(window.innerHeight - PANEL_MIN_VISIBLE, e.clientY - panelDrag.dy));
     panelHost.style.left = left + 'px';
     panelHost.style.top = top + 'px';
   }
