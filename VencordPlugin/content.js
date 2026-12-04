@@ -1158,36 +1158,38 @@
   // ════════════════════════════════════════════════════════════════════════
   // FLOATING PANEL (Panel Melayang) — the full popup UI in an in-page window
   // ════════════════════════════════════════════════════════════════════════
-  // A Shadow-DOM host holding a slim title bar (drag + close) and an iframe
-  // of popup.html?panel=1, so every popup feature works unchanged. The glass
-  // lives on the panel itself: its backdrop-filter blurs the host page behind
-  // the iframe (the iframe document is transparent in panel mode), which a
-  // Chrome action popup can never do. Toggled by the toolbar icon in panel
-  // mode (background.js onClicked); on non-music tabs the background injects
-  // this content script first, then toggles.
+  // v30 — the floating panel is 3 separate iframes (header / main / lyrics),
+  // each one a glass card (mockup .glass) blurring the host page behind
+  // itself. There is NO outer container: the gaps between the iframes show
+  // the SHARP page, as in the mockup. Each iframe loads the same popup page
+  // with a `part` query param; popup.js shows only that slice and reports
+  // its height back (PANEL_HEIGHT) so the iframe element is sized to the
+  // card. Toggled by the toolbar icon in panel mode (background.js
+  // onClicked); on non-music tabs the background injects this content
+  // script first, then toggles.
   const PANEL_WIDTH = 420;
   const PANEL_MIN_VISIBLE = 40; // drag clamp: keep at least this much on screen
+  // First-paint heights (px) before the iframes report their real heights.
+  const PANEL_PART_HEIGHTS = { header: 54, main: 250, lyrics: 180 };
+  const PANEL_PARTS = ['header', 'main', 'lyrics'];
   let panelHost = null;
   let panelShadow = null;
   let panelOpen = false;
   let panelDrag = null;
+  let panelFrames = {}; // part -> iframe element
 
-  // The mockup has NO outer container: just 3 glass cards floating on the
-  // page. So this panel is invisible — no background, border or shadow. It
-  // only carries the backdrop-filter: per-card blur is impossible through an
-  // iframe (a filter inside it can only blur the iframe's own document), so
-  // the blur lives here, over the whole panel area, and the iframe's cards
-  // sit on top of it. Close + drag are small dark buttons overlapping the
-  // top corners, so they read on any page behind the panel.
+  // Each iframe element IS a glass card (mockup .glass: fill 0.12, blur
+  // 24px, border 0.30, radius 18px, shadow). The inner cards are transparent
+  // (see popup.css v30) so the glass is not doubled. Close + drag are small
+  // dark buttons overlapping the top corners, so they read on any page.
   const PANEL_CSS = `
-    .ls-wrap { position: relative; width: 420px; height: 600px; }
-    .ls-panel { width: 100%; height: 100%; border-radius: 18px; overflow: hidden;
-      display: flex; flex-direction: column;
-      background: transparent;
+    .ls-wrap { position: relative; width: 420px; display: flex; flex-direction: column; gap: 10px; }
+    .ls-frame-card { display: block; width: 420px; border: 0; background: rgba(255, 255, 255, 0.12);
       backdrop-filter: blur(24px) saturate(160%);
       -webkit-backdrop-filter: blur(24px) saturate(160%);
-      border: none;
-      box-shadow: none; }
+      border: 1px solid rgba(255, 255, 255, 0.30);
+      border-radius: 18px;
+      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
     .ls-corner { position: absolute; top: -11px; width: 28px; height: 28px; border-radius: 50%;
       border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(20, 20, 20, 0.75);
       color: #fff; font-size: 13px; line-height: 1; cursor: pointer; z-index: 2;
@@ -1197,8 +1199,28 @@
     .ls-close { right: -11px; }
     .ls-drag { left: -11px; cursor: grab; font-size: 11px; letter-spacing: 1px; }
     .ls-drag:active { cursor: grabbing; }
-    .ls-frame { flex: 1; width: 100%; border: 0; background: transparent; display: block; }
   `;
+
+  // Messages posted by the panel iframes (popup.js): PANEL_HEIGHT resizes
+  // an iframe element to its card; PANEL_TAB hides the lyrics card unless
+  // the main iframe is on the dashboard tab. The source must be one of our
+  // iframes (a page script could otherwise resize them).
+  function onPanelMessage(event) {
+    const data = event.data;
+    if (!data || typeof data !== 'object') return;
+    if (data.type !== 'PANEL_HEIGHT' && data.type !== 'PANEL_TAB') return;
+    const fromOurFrame = Object.values(panelFrames).some((f) => f.contentWindow === event.source);
+    if (!fromOurFrame && !PANEL_PARTS.includes(data.part) && data.type !== 'PANEL_TAB') return;
+    if (data.type === 'PANEL_HEIGHT') {
+      const target = panelFrames[data.part];
+      if (target && Number.isFinite(data.height) && data.height > 0) {
+        target.style.height = Math.ceil(data.height) + 'px';
+      }
+    } else if (data.type === 'PANEL_TAB') {
+      const lyricsFrame = panelFrames.lyrics;
+      if (lyricsFrame) lyricsFrame.style.display = data.tab === 'tab-dashboard' ? '' : 'none';
+    }
+  }
 
   function applyPanelBounds(host) {
     if (
@@ -1226,8 +1248,6 @@
     style.textContent = PANEL_CSS;
     const wrap = document.createElement('div');
     wrap.className = 'ls-wrap';
-    const panel = document.createElement('div');
-    panel.className = 'ls-panel';
     const close = document.createElement('button');
     close.className = 'ls-corner ls-close';
     close.type = 'button';
@@ -1240,11 +1260,16 @@
     grip.textContent = '⠿';
     grip.title = 'Seret untuk memindahkan panel';
     grip.addEventListener('mousedown', onPanelDragStart);
-    const frame = document.createElement('iframe');
-    frame.className = 'ls-frame';
-    frame.src = chrome.runtime.getURL('popup/popup.html?panel=1');
-    panel.appendChild(frame);
-    wrap.appendChild(panel);
+    panelFrames = {};
+    for (const part of PANEL_PARTS) {
+      const frame = document.createElement('iframe');
+      frame.className = 'ls-frame-card';
+      frame.dataset.part = part;
+      frame.style.height = PANEL_PART_HEIGHTS[part] + 'px';
+      frame.src = chrome.runtime.getURL(`popup/popup.html?panel=1&part=${part}`);
+      wrap.appendChild(frame);
+      panelFrames[part] = frame;
+    }
     wrap.appendChild(close);
     wrap.appendChild(grip);
     shadow.appendChild(style);
@@ -1252,6 +1277,7 @@
     (document.body || document.documentElement).appendChild(host);
     panelHost = host;
     panelShadow = shadow;
+    window.addEventListener('message', onPanelMessage);
   }
 
   function isPanelOpen() {
@@ -1273,6 +1299,8 @@
   function destroyPanel() {
     panelOpen = false;
     panelDrag = null;
+    window.removeEventListener('message', onPanelMessage);
+    panelFrames = {};
     if (panelHost) {
       panelHost.remove();
       panelHost = null;

@@ -87,9 +87,11 @@ body {
    (blur-test-fill12.html). The mockup's cards are translucent white 12%
    with WHITE text; the light popup's cards are 60% white with DARK text.
    In panel mode the popup flips to the mockup's theme: translucent cards,
-   white text, no white boxes. The tab-card join is also undone — the
-   mockup has a separate pill tab bar with a gap above the first card.
-   (fill 12% chosen to match the panel container; 22% is one value away.) */
+   white text, no white boxes. (fill 12% chosen to match the panel
+   container; 22% is one value away.)
+   v30: the panel is 3 separate iframes (header / main / lyrics) and the
+   IFRAME element is the glass card (mockup .glass) — see the v30 section
+   below. The inner cards are transparent content. */
 body.panel-mode {
   background: transparent;
   background-image: none;
@@ -235,6 +237,68 @@ body.panel-mode .modal-card {
   background: rgba(20, 20, 20, 0.85);
   border-color: rgba(255, 255, 255, 0.30);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   v30 — 3-IFRAME PANEL. Each iframe shows one slice of the popup and the
+   IFRAME element (in the content script's Shadow DOM) is the glass card
+   (mockup .glass: fill 0.12, blur 24px, border 0.30, radius 18px, shadow),
+   blurring the host page behind itself. The gaps between the iframes show
+   the SHARP page, as in the mockup. The inner cards are transparent
+   content — their backgrounds, borders and shadows would double the
+   iframe's (and a drop shadow would be clipped by the iframe edge). */
+body.panel-mode[data-panel-part="header"] main.app-content { display: none; }
+body.panel-mode[data-panel-part="main"] .app-header { display: none; }
+body.panel-mode[data-panel-part="main"] .lyrics-card,
+body.panel-mode[data-panel-part="main"] .log-card { display: none; }
+body.panel-mode[data-panel-part="lyrics"] .app-header { display: none; }
+body.panel-mode[data-panel-part="lyrics"] .app-tabs { display: none; }
+body.panel-mode[data-panel-part="lyrics"] .now-playing-card,
+body.panel-mode[data-panel-part="lyrics"] .log-card { display: none; }
+body.panel-mode[data-panel-part="lyrics"] #tab-accounts,
+body.panel-mode[data-panel-part="lyrics"] #tab-settings { display: none; }
+
+/* Inner cards are transparent — the iframe element is the glass card. */
+body.panel-mode[data-panel-part] .app-container {
+  padding: 0;
+  gap: 0;
+}
+body.panel-mode[data-panel-part] .app-header,
+body.panel-mode[data-panel-part] main.app-content .app-tabs,
+body.panel-mode[data-panel-part] main.app-content .now-playing-card,
+body.panel-mode[data-panel-part] main.app-content .lyrics-card,
+body.panel-mode[data-panel-part] main.app-content .log-card,
+body.panel-mode[data-panel-part] main.app-content .account-card,
+body.panel-mode[data-panel-part] main.app-content .settings-card {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body.panel-mode[data-panel-part] .app-header { margin-bottom: 0; }
+/* The joined first card's drop shadow (set by the :has(#tab-*) rule, which
+   outranks the transparent rule) would be clipped by the iframe edge — the
+   iframe element carries the shadow instead. */
+body.panel-mode[data-panel-part] main.app-content:has(#tab-dashboard.active) .now-playing-card,
+body.panel-mode[data-panel-part] main.app-content:has(#tab-accounts.active) #active-account-card,
+body.panel-mode[data-panel-part] main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of-type {
+  box-shadow: none;
+}
+
+/* The document is exactly as tall as its visible part (the iframe element
+   is sized to it), not the popup's fixed 600px. The main part fills the
+   iframe viewport so its pane scrolls inside it when capped. */
+body.panel-mode[data-panel-part="header"],
+body.panel-mode[data-panel-part="lyrics"] {
+  height: auto;
+  overflow: visible;
+}
+body.panel-mode[data-panel-part="main"] {
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 /* The popup's own scrollbar slider is hidden — the floating slider looked

@@ -5,6 +5,13 @@
 // so the host page shows through the glass.
 const PANEL_MODE = new URLSearchParams(window.location.search).get('panel') === '1';
 if (PANEL_MODE) document.body.classList.add('panel-mode');
+// v30: the floating panel is 3 separate iframes (header / main / lyrics),
+// each blurring the page behind itself. `part` says which slice this
+// iframe shows; the body tag drives the per-part CSS.
+const PANEL_PART = PANEL_MODE
+  ? (new URLSearchParams(window.location.search).get('part') || 'main')
+  : null;
+if (PANEL_PART) document.body.setAttribute('data-panel-part', PANEL_PART);
 
 let currentSyncEnabled = true;
 let activeAccountName = null;
@@ -13,6 +20,46 @@ let latestSong = null;
 let latestLyricsState = null;
 let latestActiveLyric = null;
 let isPipActive = false;
+
+// v30: tell the parent page (content script) how tall this part is, so it
+// can size the iframe element to the card. The main part is capped at
+// 480px — beyond that the pane scrolls inside the iframe (as in the
+// browser-action popup). The header/lyrics parts are single cards with a
+// natural height. A ResizeObserver catches every resize (song change, tab
+// switch, lyric FLIP animation) without a feedback loop: it observes the
+// document content, not the iframe element's height.
+const PANEL_MAIN_MAX_HEIGHT = 480;
+function measurePanelPartHeight() {
+  if (PANEL_PART === 'main') {
+    const tabs = document.querySelector('.app-tabs');
+    const pane = document.querySelector('.content-pane.active');
+    if (tabs && pane) {
+      const visible = [...pane.children].filter((el) => getComputedStyle(el).display !== 'none');
+      const last = visible[visible.length - 1];
+      if (last) {
+        const paneRect = pane.getBoundingClientRect();
+        const lastRect = last.getBoundingClientRect();
+        // Last card's bottom relative to the pane's content origin
+        // (scrollTop added back so a scrolled pane still measures full).
+        const paneContentH = lastRect.bottom - paneRect.top + pane.scrollTop;
+        return Math.min(tabs.offsetHeight + paneContentH, PANEL_MAIN_MAX_HEIGHT);
+      }
+      return Math.min(tabs.offsetHeight + pane.scrollHeight, PANEL_MAIN_MAX_HEIGHT);
+    }
+  }
+  return document.documentElement.scrollHeight;
+}
+function reportPanelPartHeight() {
+  if (!PANEL_MODE || !PANEL_PART) return;
+  const h = Math.ceil(measurePanelPartHeight());
+  if (Number.isFinite(h) && h > 0) {
+    window.parent.postMessage({ type: 'PANEL_HEIGHT', part: PANEL_PART, height: h }, '*');
+  }
+}
+if (PANEL_MODE && PANEL_PART) {
+  new ResizeObserver(() => reportPanelPartHeight()).observe(document.body);
+  window.addEventListener('load', () => setTimeout(reportPanelPartHeight, 50));
+}
 
 // Parse LRC string into [{ time, text }] on the fly if timedLines wasn't cached yet
 function parseTimedLinesFromLRC(lrcText) {
@@ -94,6 +141,12 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.classList.add('active');
     const targetTab = btn.getAttribute('data-tab');
     document.getElementById(targetTab).classList.add('active');
+    if (PANEL_MODE && PANEL_PART === 'main') {
+      window.parent.postMessage({ type: 'PANEL_TAB', tab: targetTab }, '*');
+    }
+    // v30: the main part's body is 100vh (fixed), so its ResizeObserver
+    // never fires on content changes — report explicitly.
+    reportPanelPartHeight();
   });
 });
 
@@ -405,6 +458,7 @@ function updateNowPlaying(song) {
   }
   updateProgress(song);
   capLyricsCardHeight();
+  reportPanelPartHeight();
 }
 
 // Update Pin Lyrics Button label and active state
@@ -461,6 +515,11 @@ function capLyricsCardHeight() {
   const card = document.querySelector('.lyrics-card');
   const pane = document.getElementById('tab-dashboard');
   if (!card || !pane) return;
+  // v30: in the lyrics iframe the card is at its natural height (the iframe
+  // resizes to it), so there is nothing to cap. In the other parts the card
+  // is hidden — a zero rect would compute a wrong cap.
+  if (PANEL_PART === 'lyrics') { card.style.maxHeight = ''; return; }
+  if (!card.offsetParent) return;
   const paneRect = pane.getBoundingClientRect();
   if (paneRect.height === 0) return;
   const bottomMargin = 16;
