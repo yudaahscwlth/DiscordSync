@@ -212,6 +212,22 @@ function estimatePosition(song) {
   return base + elapsed;
 }
 
+// Ping a tab to see if it already has a live content script. Resolves
+// true only when the tab answers PING. A tab with no listener rejects at
+// once; a tab with an old script (no PING case) never answers, so the
+// timeout treats it as absent and the re-inject cleans it up.
+async function tabHasContentScript(tabId, timeoutMs = 500) {
+  try {
+    const reply = await Promise.race([
+      chrome.tabs.sendMessage(tabId, { type: "PING" }),
+      new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+    ]);
+    return !!(reply && reply.ok);
+  } catch (_) {
+    return false;
+  }
+}
+
 /**
  * Inject content.js into already-open music tabs so users don't have to manually
  * refresh YouTube / YT Music / Spotify after installing or reloading the extension.
@@ -228,6 +244,10 @@ async function injectContentScriptsToOpenTabs() {
     });
     for (const tab of tabs) {
       if (!tab.id) continue;
+      // Skip tabs that already have a live content script (manifest
+      // injection). Blindly re-injecting stacked a second instance on
+      // every service-worker start — one extra panel per inject.
+      if (await tabHasContentScript(tab.id)) continue;
       try {
         await chrome.scripting.executeScript({
           target: { tabId: tab.id },

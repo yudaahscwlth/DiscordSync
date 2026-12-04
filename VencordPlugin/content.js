@@ -1354,6 +1354,9 @@
     try {
       chrome.storage?.onChanged?.removeListener(onStorageChanged);
     } catch (_) {}
+    try {
+      chrome.runtime?.onMessage?.removeListener(onRuntimeMessage);
+    } catch (_) {}
     document.removeEventListener('play', onMediaStateEvent, true);
     document.removeEventListener('pause', onMediaStateEvent, true);
     document.removeEventListener('seeked', onMediaStateEvent, true);
@@ -1582,46 +1585,57 @@ function clickFirst(...selectors) {
   document.addEventListener('timeupdate', onTimeUpdateEvent, true);
   window.addEventListener('pagehide', onPageHide);
 
-  try {
-    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-      if (!message || !message.type) return false;
+  // Named (not anonymous) so cleanup() can remove it. A re-injected
+  // instance calls the previous instance's cleanup; if this listener is
+  // not removed, the zombie keeps answering TOGGLE_PANEL with a panel of
+  // its own — one extra panel per re-injection.
+  function onRuntimeMessage(message, _sender, sendResponse) {
+    if (!message || !message.type) return false;
 
-      if (message.type === 'MEDIA_CONTROL') {
-        const performed = handleMediaControl(message.action);
-        sendResponse({ ok: true, performed });
-        return false;
-      }
-
-      if (message.type === 'REQUEST_PLAYER_STATE') {
-        updateState(true);
-        sendResponse({ ok: true });
-        return false;
-      }
-
-      if (message.type === 'GET_PIP_STATUS') {
-        sendResponse({ active: isPiPOpen() });
-        return false;
-      }
-
-      if (message.type === 'CLOSE_PIP_LYRICS') {
-        closeLyricsPiP();
-        sendResponse({ success: true, active: false });
-        return false;
-      }
-
-      if (message.type === 'OPEN_PIP_LYRICS') {
-        openLyricsPiP().then(sendResponse);
-        return true;
-      }
-
-      if (message.type === 'TOGGLE_PANEL') {
-        const open = togglePanel();
-        sendResponse({ ok: true, open });
-        return false;
-      }
-
+    if (message.type === 'PING') {
+      sendResponse({ ok: true });
       return false;
-    });
+    }
+
+    if (message.type === 'MEDIA_CONTROL') {
+      const performed = handleMediaControl(message.action);
+      sendResponse({ ok: true, performed });
+      return false;
+    }
+
+    if (message.type === 'REQUEST_PLAYER_STATE') {
+      updateState(true);
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (message.type === 'GET_PIP_STATUS') {
+      sendResponse({ active: isPiPOpen() });
+      return false;
+    }
+
+    if (message.type === 'CLOSE_PIP_LYRICS') {
+      closeLyricsPiP();
+      sendResponse({ success: true, active: false });
+      return false;
+    }
+
+    if (message.type === 'OPEN_PIP_LYRICS') {
+      openLyricsPiP().then(sendResponse);
+      return true;
+    }
+
+    if (message.type === 'TOGGLE_PANEL') {
+      const open = togglePanel();
+      sendResponse({ ok: true, open });
+      return false;
+    }
+
+    return false;
+  }
+
+  try {
+    chrome.runtime.onMessage.addListener(onRuntimeMessage);
   } catch (_) {}
 
   initStorageSync();

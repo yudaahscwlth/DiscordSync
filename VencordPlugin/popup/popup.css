@@ -155,7 +155,13 @@ body.panel-mode .tab-btn {
 body.panel-mode .tab-btn:hover {
   color: #ffffff;
 }
-/* .tab-btn.active stays a white pill with dark text — that IS the mockup. */
+/* .tab-btn.active stays a white pill with dark text — that IS the mockup.
+   The panel-mode .tab-btn color above outranks the base .active rule, so
+   without this the active label reads white-on-white. */
+body.panel-mode .tab-btn.active,
+body.panel-mode .tab-btn.active:hover {
+  color: #141414;
+}
 
 /* MEDIA / DISCORD indicator pills (mockup .pill). */
 body.panel-mode .indicator {
