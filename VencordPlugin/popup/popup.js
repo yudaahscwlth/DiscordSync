@@ -53,15 +53,21 @@ function measurePanelPartHeight() {
   }
   return document.body.scrollHeight;
 }
+let lastReportedPanelHeight = 0;
 function reportPanelPartHeight() {
   if (!PANEL_MODE || !PANEL_PART) return;
   const h = Math.ceil(measurePanelPartHeight());
-  if (Number.isFinite(h) && h > 0) {
+  if (Number.isFinite(h) && h > 0 && h !== lastReportedPanelHeight) {
+    lastReportedPanelHeight = h;
     window.parent.postMessage({ type: 'PANEL_HEIGHT', part: PANEL_PART, height: h }, '*');
   }
 }
 if (PANEL_MODE && PANEL_PART) {
-  new ResizeObserver(() => reportPanelPartHeight()).observe(document.body);
+  // part=main has a 100vh body and reports height explicitly on content/tab changes;
+  // observing body there would fire on every iframe height update unnecessarily.
+  if (PANEL_PART !== 'main') {
+    new ResizeObserver(() => reportPanelPartHeight()).observe(document.body);
+  }
   window.addEventListener('load', () => setTimeout(reportPanelPartHeight, 50));
 }
 
@@ -135,22 +141,55 @@ function computeLiveSyncedLyric(song, lyricsState) {
 }
 
 // Tab switcher
+let tabLeaveTimer = null;
 document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => {
+    if (btn.classList.contains('active')) return;
+    const targetTab = btn.getAttribute('data-tab');
+    const nextPane = document.getElementById(targetTab);
+    if (!nextPane) return;
+
+    const prevPane = document.querySelector('.content-pane.active');
+
+    if (tabLeaveTimer) {
+      clearTimeout(tabLeaveTimer);
+      tabLeaveTimer = null;
+    }
+    document.querySelectorAll('.content-pane.leaving').forEach(p => {
+      p.classList.remove('leaving');
+      p.style.top = '';
+    });
+
     // Deactivate all tabs
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.content-pane').forEach(p => p.classList.remove('active'));
-    
-    // Activate clicked tab
     btn.classList.add('active');
-    const targetTab = btn.getAttribute('data-tab');
-    document.getElementById(targetTab).classList.add('active');
-    if (PANEL_MODE && PANEL_PART === 'main') {
-      window.parent.postMessage({ type: 'PANEL_TAB', tab: targetTab }, '*');
+
+    if (PANEL_MODE && PANEL_PART === 'main' && prevPane && prevPane !== nextPane) {
+      // Cross-fade outgoing pane in place so shrinking the card never flashes empty glass.
+      const tabsH = document.querySelector('.app-tabs')?.offsetHeight || 0;
+      prevPane.style.top = tabsH + 'px';
+      prevPane.classList.add('leaving');
+      prevPane.classList.remove('active');
+      nextPane.classList.add('active');
+      tabLeaveTimer = setTimeout(() => {
+        prevPane.classList.remove('leaving');
+        prevPane.style.top = '';
+        tabLeaveTimer = null;
+      }, 220);
+    } else {
+      document.querySelectorAll('.content-pane').forEach(p => p.classList.remove('active'));
+      nextPane.classList.add('active');
     }
-    // v30: the main part's body is 100vh (fixed), so its ResizeObserver
-    // never fires on content changes — report explicitly.
-    reportPanelPartHeight();
+
+    if (PANEL_MODE && PANEL_PART === 'main') {
+      const h = Math.ceil(measurePanelPartHeight());
+      if (Number.isFinite(h) && h > 0) {
+        lastReportedPanelHeight = h;
+      }
+      window.parent.postMessage({ type: 'PANEL_TAB', tab: targetTab, height: h }, '*');
+    } else {
+      reportPanelPartHeight();
+    }
   });
 });
 
@@ -172,10 +211,12 @@ const guideBox = document.getElementById('token-guide-box');
 document.getElementById('link-token-instructions').addEventListener('click', (e) => {
   e.preventDefault();
   guideBox.style.display = 'block';
+  reportPanelPartHeight();
   guideBox.scrollIntoView({ behavior: 'smooth' });
 });
 document.getElementById('btn-close-guide').addEventListener('click', () => {
   guideBox.style.display = 'none';
+  reportPanelPartHeight();
 });
 const copySnippetBtn = document.getElementById('btn-copy-token-code');
 if (copySnippetBtn) {
@@ -246,6 +287,7 @@ function renderSavedProfiles(accounts, activeAccount) {
   
   if (accountNames.length === 0) {
     container.innerHTML = '<p class="empty-list-text">Tidak ada akun tersimpan.</p>';
+    reportPanelPartHeight();
     return;
   }
 
@@ -295,6 +337,7 @@ function renderSavedProfiles(accounts, activeAccount) {
     el.appendChild(actions);
     container.appendChild(el);
   });
+  reportPanelPartHeight();
 }
 
 // Dashboard status-pill avatar: the real Discord avatar when connected,
@@ -441,7 +484,9 @@ function updateNowPlaying(song) {
     if (nextBtn) nextBtn.disabled = false;
     if (pinBtn) pinBtn.disabled = !song.tabId;
     updateSyncButtonState();
-    refreshPipStatus(song.tabId);
+    if (!PANEL_MODE || PANEL_PART === 'header') {
+      refreshPipStatus(song.tabId);
+    }
   } else {
     coverContainer.classList.remove('has-cover');
     coverImg.removeAttribute('src');
@@ -460,9 +505,13 @@ function updateNowPlaying(song) {
     if (pinBtn) pinBtn.disabled = true;
     updatePinButtonState();
   }
-  updateProgress(song);
+  if (!PANEL_MODE || PANEL_PART === 'main') {
+    updateProgress(song);
+  }
   capLyricsCardHeight();
-  reportPanelPartHeight();
+  if (PANEL_PART !== 'lyrics') {
+    reportPanelPartHeight();
+  }
 }
 
 // Update Pin Lyrics Button label and active state
@@ -590,7 +639,16 @@ function animateLyricsCardHeight(mutate) {
   }, 500);
 }
 
+function setTextIfChanged(el, value) {
+  if (!el) return false;
+  const next = value == null ? '' : String(value);
+  if (el.textContent === next) return false;
+  el.textContent = next;
+  return true;
+}
+
 function updateLyricsUI(activeLyric, lyricsState) {
+  if (PANEL_MODE && PANEL_PART !== 'lyrics') return;
   animateLyricsCardHeight(() => updateLyricsUIInner(activeLyric, lyricsState));
 }
 
@@ -607,8 +665,6 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
   // assignments below write to a dummy instead of throwing.
   const preview = document.getElementById('discord-status-preview') || {};
 
-  if (transEl) transEl.textContent = '';
-
   let emoji = document.getElementById('setting-emoji').value;
   if (emoji === 'custom') {
     emoji = document.getElementById('setting-emoji-custom').value.trim();
@@ -623,22 +679,23 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
 
   if (syncLabel) {
     if (!currentSyncEnabled) {
-      syncLabel.textContent = 'SINKRONISASI DIJEDA';
+      setTextIfChanged(syncLabel, 'SINKRONISASI DIJEDA');
     } else if (activeToken) {
-      syncLabel.textContent = 'SYNCING TO DISCORD';
+      setTextIfChanged(syncLabel, 'SYNCING TO DISCORD');
     } else {
-      syncLabel.textContent = 'PRATINJAU STATUS (DISCORD OFFLINE)';
+      setTextIfChanged(syncLabel, 'PRATINJAU STATUS (DISCORD OFFLINE)');
     }
   }
 
   if (lyricsState) {
     if (lyricsState.loading) {
-      badge.textContent = 'Mencari...';
-      badge.className = 'badge';
+      setTextIfChanged(badge, 'Mencari...');
+      if (badge.className !== 'badge') badge.className = 'badge';
 
-      prevEl.textContent = '...';
-      currentEl.textContent = 'Mencari lirik lagu...';
-      nextEl.textContent = '...';
+      setTextIfChanged(prevEl, '...');
+      setTextIfChanged(currentEl, 'Mencari lirik lagu...');
+      setTextIfChanged(transEl, '');
+      setTextIfChanged(nextEl, '...');
       preview.textContent = !currentSyncEnabled
         ? 'Sinkronisasi dijeda'
         : `${emojiPrefix}Mengambil lirik...`;
@@ -646,12 +703,13 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
     }
 
     if (lyricsState.notFound) {
-      badge.textContent = 'Tidak Ditemukan';
-      badge.className = 'badge';
+      setTextIfChanged(badge, 'Tidak Ditemukan');
+      if (badge.className !== 'badge') badge.className = 'badge';
 
-      prevEl.textContent = '...';
-      currentEl.textContent = 'Lirik tidak tersedia untuk lagu ini';
-      nextEl.textContent = '...';
+      setTextIfChanged(prevEl, '...');
+      setTextIfChanged(currentEl, 'Lirik tidak tersedia untuk lagu ini');
+      setTextIfChanged(transEl, '');
+      setTextIfChanged(nextEl, '...');
       preview.textContent = !currentSyncEnabled
         ? 'Sinkronisasi dijeda'
         : `${emojiPrefix}Lirik tidak ditemukan`;
@@ -659,26 +717,29 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
     }
 
     if (lyricsState.instrumental) {
-      badge.textContent = 'Instrumental';
-      badge.className = 'badge synced';
+      setTextIfChanged(badge, 'Instrumental');
+      if (badge.className !== 'badge synced') badge.className = 'badge synced';
       
-      prevEl.textContent = '...';
-      currentEl.textContent = '[Lagu Instrumental - Tanpa Lirik]';
-      nextEl.textContent = '...';
+      setTextIfChanged(prevEl, '...');
+      setTextIfChanged(currentEl, '[Lagu Instrumental - Tanpa Lirik]');
+      setTextIfChanged(transEl, '');
+      setTextIfChanged(nextEl, '...');
       preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}Instrumental`;
       return;
     }
 
     const isSynced = activeLyric ? activeLyric.isSynced : (lyricsState.syncedLyrics ? true : false);
-    badge.textContent = isSynced ? 'Synced LRC' : 'Plain Text';
-    badge.className = `badge ${isSynced ? 'synced' : ''}`;
+    const nextBadgeClass = `badge ${isSynced ? 'synced' : ''}`;
+    setTextIfChanged(badge, isSynced ? 'Synced LRC' : 'Plain Text');
+    if (badge.className !== nextBadgeClass) badge.className = nextBadgeClass;
 
     if (activeLyric && lyricsState.allLines && lyricsState.allLines.length > 0) {
       const { index, text, total, isIntro } = activeLyric;
       if (isIntro || index === -1) {
-        currentEl.textContent = '♪ (Intro / Musik) ♪';
-        prevEl.textContent = '...';
-        nextEl.textContent = lyricsState.allLines[0] || '...';
+        setTextIfChanged(currentEl, '♪ (Intro / Musik) ♪');
+        setTextIfChanged(transEl, '');
+        setTextIfChanged(prevEl, '...');
+        setTextIfChanged(nextEl, lyricsState.allLines[0] || '...');
         preview.textContent = !currentSyncEnabled
           ? 'Sinkronisasi dijeda'
           : (activeToken ? 'Menunggu bait pertama (status bersih)' : `${emojiPrefix}Menunggu bait pertama...`);
@@ -690,11 +751,12 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
         (lyricsState.translatedLines && lyricsState.translatedLines[index]) ||
         '';
 
-      currentEl.textContent = text;
-      if (transEl) transEl.textContent = activeTrans;
-      prevEl.textContent = index > 0 ? lyricsState.allLines[index - 1] : '...';
-      nextEl.textContent = index < total - 1 ? lyricsState.allLines[index + 1] : '...';
-      keepActiveLyricVisible();
+      const changed =
+        setTextIfChanged(currentEl, text) |
+        setTextIfChanged(transEl, activeTrans) |
+        setTextIfChanged(prevEl, index > 0 ? lyricsState.allLines[index - 1] : '...') |
+        setTextIfChanged(nextEl, index < total - 1 ? lyricsState.allLines[index + 1] : '...');
+      if (changed) keepActiveLyricVisible();
       
       if (!currentSyncEnabled) {
         preview.textContent = 'Sinkronisasi dijeda';
@@ -714,29 +776,34 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
       preview.textContent = `${emojiPrefix}${previewText}`;
     } else if (lyricsState.allLines && lyricsState.allLines.length > 0) {
       // Lyrics loaded, show first line while waiting for playback timestamp
-      prevEl.textContent = '...';
-      currentEl.textContent = lyricsState.allLines[0];
-      if (transEl) {
-        transEl.textContent = (lyricsState.translatedLines && lyricsState.translatedLines[0]) || '';
-      }
-      nextEl.textContent = lyricsState.allLines[1] || '...';
+      const firstTrans = (lyricsState.translatedLines && lyricsState.translatedLines[0]) || '';
+      const changed =
+        setTextIfChanged(prevEl, '...') |
+        setTextIfChanged(currentEl, lyricsState.allLines[0]) |
+        setTextIfChanged(transEl, firstTrans) |
+        setTextIfChanged(nextEl, lyricsState.allLines[1] || '...');
       preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}${lyricsState.allLines[0]}`;
-      keepActiveLyricVisible();
+      if (changed) keepActiveLyricVisible();
     } else {
-      prevEl.textContent = '...';
-      currentEl.textContent = 'Mempersiapkan sinkronisasi...';
-      nextEl.textContent = '...';
+      setTextIfChanged(prevEl, '...');
+      setTextIfChanged(currentEl, 'Mempersiapkan sinkronisasi...');
+      setTextIfChanged(transEl, '');
+      setTextIfChanged(nextEl, '...');
       preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}Menyinkronkan...`;
     }
   } else {
-    badge.textContent = hasSong ? 'Memuat...' : 'Tidak Ada';
-    badge.className = 'badge';
+    setTextIfChanged(badge, hasSong ? 'Memuat...' : 'Tidak Ada');
+    if (badge.className !== 'badge') badge.className = 'badge';
     
-    prevEl.textContent = '...';
-    currentEl.textContent = hasSong
-      ? 'Mempersiapkan lirik lagu...'
-      : 'Lirik akan muncul di sini saat lagu diputar';
-    nextEl.textContent = '...';
+    setTextIfChanged(prevEl, '...');
+    setTextIfChanged(
+      currentEl,
+      hasSong
+        ? 'Mempersiapkan lirik lagu...'
+        : 'Lirik akan muncul di sini saat lagu diputar'
+    );
+    setTextIfChanged(transEl, '');
+    setTextIfChanged(nextEl, '...');
     
     if (hasSong) {
       preview.textContent = !currentSyncEnabled ? 'Sinkronisasi dijeda' : `${emojiPrefix}Menyiapkan sinkronisasi...`;
@@ -1148,7 +1215,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
       } else if (latestSong && latestLyricsState && latestLyricsState.syncedLyrics) {
         const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
-        if (liveLyric) {
+        if (
+          liveLyric &&
+          (!latestActiveLyric ||
+            latestActiveLyric.index !== liveLyric.index ||
+            latestActiveLyric.text !== liveLyric.text ||
+            latestActiveLyric.translation !== liveLyric.translation ||
+            latestActiveLyric.isIntro !== liveLyric.isIntro)
+        ) {
           latestActiveLyric = liveLyric;
           updateLyricsUI(latestActiveLyric, latestLyricsState);
         }
@@ -1161,9 +1235,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       updateLyricsUI(latestActiveLyric, latestLyricsState);
       break;
-    case 'LYRIC_CHANGED':
-      latestActiveLyric = message.activeLyric || null;
+    case 'LYRIC_CHANGED': {
+      const incoming = message.activeLyric || null;
       if (!latestLyricsState) {
+        latestActiveLyric = incoming;
         chrome.runtime.sendMessage({ type: 'GET_STATE' }, (response) => {
           if (response) {
             latestSong = response.currentSong || null;
@@ -1176,16 +1251,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             updateLyricsUI(latestActiveLyric, latestLyricsState);
           }
         });
+      } else if (latestSong && latestLyricsState.syncedLyrics) {
+        // Prefer local millisecond calculation so a delayed service-worker event
+        // never reverts the displayed line backward by 1 line for 150ms.
+        const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState) || incoming;
+        if (
+          liveLyric &&
+          (!latestActiveLyric ||
+            latestActiveLyric.index !== liveLyric.index ||
+            latestActiveLyric.text !== liveLyric.text ||
+            latestActiveLyric.translation !== liveLyric.translation ||
+            latestActiveLyric.isIntro !== liveLyric.isIntro)
+        ) {
+          latestActiveLyric = liveLyric;
+          updateLyricsUI(latestActiveLyric, latestLyricsState);
+        }
       } else {
+        latestActiveLyric = incoming;
         updateLyricsUI(latestActiveLyric, latestLyricsState);
       }
       break;
+    }
   }
 });
 
 // Smooth 150ms foreground ticker so synced lyrics advance on the exact millisecond while Popup is open
 setInterval(() => {
-  updateProgress(latestSong);
+  if (!PANEL_MODE || PANEL_PART === 'main') {
+    updateProgress(latestSong);
+  }
+  if (PANEL_MODE && PANEL_PART !== 'lyrics') return;
   // The ticker advances the displayed lyric even while Discord sync is paused.
   if (!latestSong || latestSong.paused) return;
   if (!latestLyricsState || !latestLyricsState.syncedLyrics) return;

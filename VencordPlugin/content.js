@@ -1177,28 +1177,101 @@
   let panelOpen = false;
   let panelDrag = null;
   let panelFrames = {}; // part -> iframe element
+  let panelCards = {};  // part -> glass wrapper div
+  let panelHeights = {}; // part -> last applied height (px)
+  let panelReady = {};  // part -> true after initial height applied (enables transitions)
+  let frameShrinkTimers = {}; // part -> timeout id for deferred iframe shrink
+  let lyricsHideTimer = null;
 
-  // Each iframe element IS a glass card (mockup .glass: fill 0.12, blur
-  // 24px, border 0.30, radius 18px, shadow). The inner cards are transparent
-  // (see popup.css v30) so the glass is not doubled. Close + drag are small
-  // dark buttons overlapping the top corners, so they read on any page.
+  // Each card wrapper (.ls-card) holds a static ::before glass backdrop
+  // (mockup .glass: fill 0.12, blur 24px, border 0.30, radius 18px, shadow)
+  // while the cross-process <iframe> sits cleanly on top with a transparent
+  // background and NO backdrop-filter of its own. Keeping backdrop-filter off
+  // the OOPIF <iframe> avoids Chromium/Edge's partial-damage tile seam that
+  // blinked across the lyrics card during playback repaints.
   const PANEL_CSS = `
-    .ls-wrap { position: relative; width: 420px; display: flex; flex-direction: column; gap: 10px; isolation: isolate; }
-    .ls-frame-card { display: block; width: 420px; border: 0; background: rgba(255, 255, 255, 0.12);
+    .ls-wrap { position: relative; width: 420px; display: flex; flex-direction: column; gap: 12px; isolation: isolate; pointer-events: none; }
+    .ls-card {
+      position: relative;
+      width: 420px;
+      isolation: isolate;
+      pointer-events: auto;
+    }
+    /* Dynamic Island-style smooth morphing (enabled after initial paint so first open never wobbles). */
+    .ls-card--ready[data-part="main"] {
+      transition: height 0.38s cubic-bezier(0.32, 0.72, 0, 1);
+    }
+    .ls-card--ready[data-part="lyrics"] {
+      transform-origin: top center;
+      transition:
+        height 0.34s cubic-bezier(0.32, 0.72, 0, 1),
+        transform 0.38s cubic-bezier(0.32, 0.72, 0, 1),
+        opacity 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+    }
+    /* Keep main above BOTH header and lyrics so main's frequent repaints
+       (progress bar, tab hover, height morph) never sit behind either sibling's
+       backdrop-filter. Compact shadows ensure header/lyrics never bleed into main. */
+    .ls-card[data-part="main"] { z-index: 3; }
+    .ls-card[data-part="lyrics"] { z-index: 2; }
+    .ls-card[data-part="header"] { z-index: 1; }
+    .ls-card::before {
+      content: '';
+      position: absolute;
+      inset: -1px;
+      box-sizing: border-box;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      border-top-color: rgba(255, 255, 255, 0.42);
+      border-radius: 18px;
+      background: rgba(255, 255, 255, 0.12);
       backdrop-filter: blur(24px) saturate(160%);
       -webkit-backdrop-filter: blur(24px) saturate(160%);
-      /* v33+v34: own compositing layer — stops the backdrop-filter seam/tear
-         that blinked across the lyrics card's top area on every resize. */
-      will-change: transform;
-      transform: translateZ(0);
-      /* v34: resize smoothly instead of jumping on every lyric change. */
-      transition: height 0.18s ease-out;
-      border: 1px solid rgba(255, 255, 255, 0.30);
-      border-radius: 18px;
-      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+      box-shadow: 0 4px 10px -2px rgba(0, 0, 0, 0.40);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .ls-card[data-part="header"]::before {
+      box-shadow: 0 2px 6px -1px rgba(0, 0, 0, 0.35);
+    }
+    .ls-card[data-part="lyrics"]::before {
+      box-shadow: 0 4px 8px -2px rgba(0, 0, 0, 0.38);
+    }
+    .ls-card--ready[data-part="lyrics"]::before {
+      transition:
+        backdrop-filter 0.32s cubic-bezier(0.32, 0.72, 0, 1),
+        -webkit-backdrop-filter 0.32s cubic-bezier(0.32, 0.72, 0, 1),
+        background-color 0.28s ease-out,
+        border-color 0.28s ease-out,
+        box-shadow 0.28s ease-out;
+    }
+    .ls-card[data-part="lyrics"].ls-lyrics--hidden {
+      opacity: 0;
+      transform: translateY(28px) scale(0.95);
+      pointer-events: none;
+    }
+    .ls-card[data-part="lyrics"].ls-lyrics--hidden::before {
+      background: rgba(255, 255, 255, 0);
+      border-color: rgba(255, 255, 255, 0);
+      backdrop-filter: blur(0px) saturate(100%);
+      -webkit-backdrop-filter: blur(0px) saturate(100%);
+      box-shadow: 0 0 0 rgba(0, 0, 0, 0);
+    }
+    .ls-viewport {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      border-radius: 17px;
+    }
+    .ls-frame {
+      display: block;
+      width: 100%;
+      border: 0;
+      background: transparent;
+    }
     .ls-corner { position: absolute; top: -11px; width: 28px; height: 28px; border-radius: 50%;
       border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(20, 20, 20, 0.75);
-      color: #fff; font-size: 13px; line-height: 1; cursor: pointer; z-index: 2;
+      color: #fff; font-size: 13px; line-height: 1; cursor: pointer; z-index: 10; pointer-events: auto;
       display: flex; align-items: center; justify-content: center; padding: 0;
       font-family: Inter, -apple-system, "Segoe UI", sans-serif; }
     .ls-corner:hover { background: rgba(20, 20, 20, 0.9); }
@@ -1208,23 +1281,96 @@
   `;
 
   // Messages posted by the panel iframes (popup.js): PANEL_HEIGHT resizes
-  // an iframe element to its card; PANEL_TAB hides the lyrics card unless
+  // a card wrapper to its content; PANEL_TAB hides the lyrics card unless
   // the main iframe is on the dashboard tab. The source must be one of our
   // iframes (a page script could otherwise resize them).
+  function applyCardHeight(part, rawHeight) {
+    const target = panelCards[part];
+    const frame = panelFrames[part];
+    const nextH = Number.isFinite(rawHeight) ? Math.ceil(rawHeight) : 0;
+    if (!target || nextH <= 0) return;
+
+    const firstReport = !panelReady[part];
+    const prevH = panelHeights[part] || 0;
+    if (prevH === nextH && !firstReport) return;
+
+    panelHeights[part] = nextH;
+
+    if (frameShrinkTimers[part]) {
+      clearTimeout(frameShrinkTimers[part]);
+      delete frameShrinkTimers[part];
+    }
+
+    if (firstReport || nextH >= prevH || !frame) {
+      // Growing (or first paint): resize OOPIF once immediately so .ls-viewport
+      // reveals the full incoming content as .ls-card glides open.
+      if (frame) frame.style.height = nextH + 'px';
+      target.style.height = nextH + 'px';
+    } else {
+      // Shrinking: keep the OOPIF at the taller height while .ls-card closes so
+      // outgoing cross-fading content is clipped smoothly instead of flashing empty.
+      target.style.height = nextH + 'px';
+      frameShrinkTimers[part] = setTimeout(() => {
+        if (panelFrames[part] === frame) {
+          frame.style.height = nextH + 'px';
+        }
+        delete frameShrinkTimers[part];
+      }, 400);
+    }
+
+    if (firstReport) {
+      panelReady[part] = true;
+      requestAnimationFrame(() => {
+        if (panelCards[part] === target) {
+          target.classList.add('ls-card--ready');
+        }
+      });
+    }
+  }
+
   function onPanelMessage(event) {
     const data = event.data;
     if (!data || typeof data !== 'object') return;
     if (data.type !== 'PANEL_HEIGHT' && data.type !== 'PANEL_TAB') return;
     const fromOurFrame = Object.values(panelFrames).some((f) => f.contentWindow === event.source);
-    if (!fromOurFrame && !PANEL_PARTS.includes(data.part) && data.type !== 'PANEL_TAB') return;
+    if (!fromOurFrame) return;
     if (data.type === 'PANEL_HEIGHT') {
-      const target = panelFrames[data.part];
-      if (target && Number.isFinite(data.height) && data.height > 0) {
-        target.style.height = Math.ceil(data.height) + 'px';
-      }
+      applyCardHeight(data.part, data.height);
     } else if (data.type === 'PANEL_TAB') {
-      const lyricsFrame = panelFrames.lyrics;
-      if (lyricsFrame) lyricsFrame.style.display = data.tab === 'tab-dashboard' ? '' : 'none';
+      if (lyricsHideTimer) {
+        clearTimeout(lyricsHideTimer);
+        lyricsHideTimer = null;
+      }
+
+      const lyricsCard = panelCards.lyrics;
+      const showLyrics = data.tab === 'tab-dashboard';
+
+      if (showLyrics && lyricsCard) {
+        if (lyricsCard.style.display === 'none') {
+          lyricsCard.classList.add('ls-lyrics--hidden');
+          lyricsCard.style.display = '';
+          // Commit hidden start position beneath main's current height before
+          // main shrinks and lyrics rises smoothly into place.
+          void lyricsCard.offsetHeight;
+        }
+        if (Number.isFinite(data.height) && data.height > 0) {
+          applyCardHeight('main', data.height);
+        }
+        lyricsCard.classList.remove('ls-lyrics--hidden');
+      } else {
+        if (Number.isFinite(data.height) && data.height > 0) {
+          applyCardHeight('main', data.height);
+        }
+        if (lyricsCard && lyricsCard.style.display !== 'none') {
+          lyricsCard.classList.add('ls-lyrics--hidden');
+          lyricsHideTimer = setTimeout(() => {
+            if (panelCards.lyrics === lyricsCard) {
+              lyricsCard.style.display = 'none';
+            }
+            lyricsHideTimer = null;
+          }, 380);
+        }
+      }
     }
   }
 
@@ -1247,7 +1393,7 @@
   function createPanel() {
     if (panelHost) return;
     const host = document.createElement('div');
-    host.style.cssText = 'position:fixed;z-index:2147483647;';
+    host.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;';
     applyPanelBounds(host);
     const shadow = host.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
@@ -1267,13 +1413,35 @@
     grip.title = 'Seret untuk memindahkan panel';
     grip.addEventListener('mousedown', onPanelDragStart);
     panelFrames = {};
+    panelCards = {};
+    panelHeights = {};
+    panelReady = {};
+    frameShrinkTimers = {};
+    if (lyricsHideTimer) {
+      clearTimeout(lyricsHideTimer);
+      lyricsHideTimer = null;
+    }
     for (const part of PANEL_PARTS) {
+      const initH = PANEL_PART_HEIGHTS[part];
+      const card = document.createElement('div');
+      card.className = 'ls-card';
+      card.dataset.part = part;
+      card.style.height = initH + 'px';
+      panelHeights[part] = initH;
+
+      const viewport = document.createElement('div');
+      viewport.className = 'ls-viewport';
+
       const frame = document.createElement('iframe');
-      frame.className = 'ls-frame-card';
+      frame.className = 'ls-frame';
       frame.dataset.part = part;
-      frame.style.height = PANEL_PART_HEIGHTS[part] + 'px';
+      frame.style.height = initH + 'px';
       frame.src = chrome.runtime.getURL(`popup/popup.html?panel=1&part=${part}`);
-      wrap.appendChild(frame);
+
+      viewport.appendChild(frame);
+      card.appendChild(viewport);
+      wrap.appendChild(card);
+      panelCards[part] = card;
       panelFrames[part] = frame;
     }
     wrap.appendChild(close);
@@ -1306,7 +1474,16 @@
     panelOpen = false;
     panelDrag = null;
     window.removeEventListener('message', onPanelMessage);
+    for (const id of Object.values(frameShrinkTimers)) clearTimeout(id);
+    frameShrinkTimers = {};
+    if (lyricsHideTimer) {
+      clearTimeout(lyricsHideTimer);
+      lyricsHideTimer = null;
+    }
     panelFrames = {};
+    panelCards = {};
+    panelHeights = {};
+    panelReady = {};
     if (panelHost) {
       panelHost.remove();
       panelHost = null;

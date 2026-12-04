@@ -283,9 +283,16 @@ body.panel-mode[data-panel-part] main.app-content .settings-card {
   -webkit-backdrop-filter: none;
 }
 body.panel-mode[data-panel-part] .app-header { margin-bottom: 0; }
-/* The joined first card's drop shadow (set by the :has(#tab-*) rule, which
-   outranks the transparent rule) would be clipped by the iframe edge — the
-   iframe element carries the shadow instead. */
+/* The joined first card's drop shadow and .app-tabs's top border/inset shadow
+   (set by the :has(...) rules above, which outrank the transparent rule by
+   specificity) would double the iframe card's own border & top highlight. */
+body.panel-mode[data-panel-part] main.app-content:has(.content-pane.active) .app-tabs {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 body.panel-mode[data-panel-part] main.app-content:has(#tab-dashboard.active) .now-playing-card,
 body.panel-mode[data-panel-part] main.app-content:has(#tab-accounts.active) #active-account-card,
 body.panel-mode[data-panel-part] main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of-type {
@@ -300,11 +307,46 @@ body.panel-mode[data-panel-part="lyrics"] {
   height: auto;
   overflow: visible;
 }
+body.panel-mode[data-panel-part="lyrics"] .content-pane.active {
+  margin: 0;
+  padding: 0;
+}
 body.panel-mode[data-panel-part="main"] {
   height: 100vh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+/* In panel main iframe, cross-fade tab panes with opacity only — translateY(3px)
+   shifts getBoundingClientRect() during height measurement, and keeping the
+   outgoing pane fading out in place avoids an empty-glass blink while shrinking. */
+body.panel-mode[data-panel-part="main"] .content-pane.active {
+  position: relative;
+  z-index: 1;
+  animation: panelFadeIn 0.28s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+}
+body.panel-mode[data-panel-part="main"] .content-pane.leaving {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  overflow: hidden;
+  margin: 0 -16px -16px;
+  padding: 0 16px 16px;
+  pointer-events: none;
+  z-index: 0;
+  animation: panelFadeOut 0.2s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+}
+@keyframes panelFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes panelFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
 /* The popup's own scrollbar slider is hidden — the floating slider looked
