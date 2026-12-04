@@ -311,9 +311,14 @@ body.panel-mode[data-panel-part="lyrics"] .content-pane.active {
   margin: 0;
   padding: 0;
 }
+/* Prevent programmatic scrolling (focus / scrollIntoView) from ever shifting
+   the outer iframe viewport and clipping .app-tabs at the top. */
+html:has(body.panel-mode[data-panel-part="main"]) {
+  overflow: clip;
+}
 body.panel-mode[data-panel-part="main"] {
   height: 100vh;
-  overflow: hidden;
+  overflow: clip;
   display: flex;
   flex-direction: column;
 }

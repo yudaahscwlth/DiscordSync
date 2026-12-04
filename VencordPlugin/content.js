@@ -1202,11 +1202,10 @@
       transition: height 0.38s cubic-bezier(0.32, 0.72, 0, 1);
     }
     .ls-card--ready[data-part="lyrics"] {
-      transform-origin: top center;
       transition:
-        height 0.34s cubic-bezier(0.32, 0.72, 0, 1),
-        transform 0.38s cubic-bezier(0.32, 0.72, 0, 1),
-        opacity 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+        height 0.38s cubic-bezier(0.32, 0.72, 0, 1),
+        margin-top 0.38s cubic-bezier(0.32, 0.72, 0, 1),
+        transform 0.38s cubic-bezier(0.32, 0.72, 0, 1);
     }
     /* Keep main above BOTH header and lyrics so main's frequent repaints
        (progress bar, tab hover, height morph) never sit behind either sibling's
@@ -1235,25 +1234,33 @@
     .ls-card[data-part="lyrics"]::before {
       box-shadow: 0 4px 8px -2px rgba(0, 0, 0, 0.38);
     }
-    .ls-card--ready[data-part="lyrics"]::before {
-      transition:
-        backdrop-filter 0.32s cubic-bezier(0.32, 0.72, 0, 1),
-        -webkit-backdrop-filter 0.32s cubic-bezier(0.32, 0.72, 0, 1),
-        background-color 0.28s ease-out,
-        border-color 0.28s ease-out,
-        box-shadow 0.28s ease-out;
+    /* NEVER put opacity < 1 on .ls-card[data-part="lyrics"] itself! In Chromium,
+       opacity < 1 creates a Backdrop Root that disables ::before's backdrop-filter
+       until opacity reaches 1 (causing transparent -> sudden blur pop). Instead,
+       collapse height/margin while keeping ::before at full blur(24px) and fade
+       only the sibling .ls-viewport text. */
+    .ls-card[data-part="lyrics"] .ls-viewport {
+      transition: opacity 0.24s ease-out 0.08s;
     }
     .ls-card[data-part="lyrics"].ls-lyrics--hidden {
-      opacity: 0;
-      transform: translateY(28px) scale(0.95);
+      height: 0px !important;
+      margin-top: -12px;
+      transform: translateY(10px);
       pointer-events: none;
+      transition:
+        height 0.32s cubic-bezier(0.32, 0.72, 0, 1),
+        margin-top 0.32s cubic-bezier(0.32, 0.72, 0, 1),
+        transform 0.32s cubic-bezier(0.32, 0.72, 0, 1);
     }
     .ls-card[data-part="lyrics"].ls-lyrics--hidden::before {
-      background: rgba(255, 255, 255, 0);
-      border-color: rgba(255, 255, 255, 0);
-      backdrop-filter: blur(0px) saturate(100%);
-      -webkit-backdrop-filter: blur(0px) saturate(100%);
-      box-shadow: 0 0 0 rgba(0, 0, 0, 0);
+      inset: 0;
+      border-color: transparent;
+      box-shadow: none;
+      transition: border-color 0.12s ease-out 0.2s, box-shadow 0.12s ease-out 0.2s;
+    }
+    .ls-card[data-part="lyrics"].ls-lyrics--hidden .ls-viewport {
+      opacity: 0;
+      transition: opacity 0.14s ease-out 0s;
     }
     .ls-viewport {
       position: relative;
@@ -1346,11 +1353,13 @@
       const showLyrics = data.tab === 'tab-dashboard';
 
       if (showLyrics && lyricsCard) {
+        const targetLyricsH = panelHeights.lyrics || PANEL_PART_HEIGHTS.lyrics;
+        lyricsCard.style.height = targetLyricsH + 'px';
         if (lyricsCard.style.display === 'none') {
           lyricsCard.classList.add('ls-lyrics--hidden');
           lyricsCard.style.display = '';
-          // Commit hidden start position beneath main's current height before
-          // main shrinks and lyrics rises smoothly into place.
+          // Commit 0px collapsed height beneath main's current height before
+          // main shrinks and lyrics expands smoothly with full blur(24px).
           void lyricsCard.offsetHeight;
         }
         if (Number.isFinite(data.height) && data.height > 0) {
@@ -1368,7 +1377,7 @@
               lyricsCard.style.display = 'none';
             }
             lyricsHideTimer = null;
-          }, 380);
+          }, 340);
         }
       }
     }

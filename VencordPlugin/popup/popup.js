@@ -212,7 +212,15 @@ document.getElementById('link-token-instructions').addEventListener('click', (e)
   e.preventDefault();
   guideBox.style.display = 'block';
   reportPanelPartHeight();
-  guideBox.scrollIntoView({ behavior: 'smooth' });
+  // Scroll ONLY the inner tab pane (never scrollIntoView, which also scrolls
+  // the overflow:hidden iframe document/body and pushes .app-tabs off the top).
+  const pane = guideBox.closest('.content-pane');
+  if (pane) {
+    requestAnimationFrame(() => {
+      const top = guideBox.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
+      pane.scrollTo({ top: Math.max(0, top - 8), behavior: 'smooth' });
+    });
+  }
 });
 document.getElementById('btn-close-guide').addEventListener('click', () => {
   guideBox.style.display = 'none';
