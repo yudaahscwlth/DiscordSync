@@ -1,5 +1,11 @@
 // Lyric Sync Popup Handler
 
+// Panel mode: when this page runs inside the floating in-page panel
+// (iframe src popup.html?panel=1), the painted backdrop must go transparent
+// so the host page shows through the glass.
+const PANEL_MODE = new URLSearchParams(window.location.search).get('panel') === '1';
+if (PANEL_MODE) document.body.classList.add('panel-mode');
+
 let currentSyncEnabled = true;
 let activeAccountName = null;
 let activeToken = null;
@@ -692,6 +698,7 @@ async function loadState() {
     document.getElementById('setting-romaji-toggle').checked = settings.romajiTranslation !== false;
     document.getElementById('setting-translation-lang').value = settings.translationLanguage || 'off';
     document.getElementById('setting-translation-mode').value = settings.translationMode || 'bilingual';
+    document.getElementById('setting-display-mode').value = settings.displayMode || 'popup';
     updateTranslationModeVisibility();
     // Load emoji settings
     const currentEmoji = settings.emoji ?? '🎵';
@@ -878,6 +885,7 @@ function saveSettings() {
   const sourceSpotify = document.getElementById('setting-source-spotify').checked;
   const sourceYoutubeMusic = document.getElementById('setting-source-ytmusic').checked;
   const sourceYoutube = document.getElementById('setting-source-youtube').checked;
+  const displayMode = document.getElementById('setting-display-mode')?.value || 'popup';
 
   const settings = { 
     updateInterval, 
@@ -889,7 +897,8 @@ function saveSettings() {
     emoji,
     sourceSpotify,
     sourceYoutubeMusic,
-    sourceYoutube
+    sourceYoutube,
+    displayMode
   };
 
   chrome.runtime.sendMessage({ type: 'UPDATE_SETTINGS', settings }, (response) => {
@@ -923,6 +932,7 @@ document.getElementById('setting-translation-lang').addEventListener('change', (
   saveSettings();
 });
 document.getElementById('setting-translation-mode').addEventListener('change', saveSettings);
+document.getElementById('setting-display-mode').addEventListener('change', saveSettings);
 document.getElementById('setting-emoji').addEventListener('change', (e) => {
   const customInput = document.getElementById('setting-emoji-custom');
   if (e.target.value === 'custom') {

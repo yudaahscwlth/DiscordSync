@@ -82,6 +82,14 @@ body {
   scrollbar-color: rgba(20, 20, 20, 0.3) transparent;
 }
 
+/* Panel mode (inside the floating in-page panel): the host page shows through
+   the iframe, so the painted backdrop must go — the glass cards sit over the
+   page, and the panel container's backdrop-filter does the real blurring. */
+body.panel-mode {
+  background: transparent;
+  background-image: none;
+}
+
 /* The popup's own scrollbar slider is hidden — the floating slider looked
    broken inside the popup. Content still scrolls with the mouse wheel /
    trackpad; inner boxes (log, code snippet) keep their own scrollbars. */

@@ -43,6 +43,7 @@
   let cachedActiveLyric = null;
   let cachedSyncEnabled = true;
   let cachedPipBounds = { width: 380, height: 112 };
+  let cachedPanelBounds = null; // { left, top } once the panel was dragged; null = top-right default
 
   // Document Picture-in-Picture state (freely resizable top/bottom/left/right)
   let pipWindow = null;
@@ -129,13 +130,17 @@
   function initStorageSync() {
     if (!chrome.storage?.local) return;
     try {
-      chrome.storage.local.get(['lyricsState', 'activeLyric', 'syncEnabled', 'pipBounds'], (data) => {
+      chrome.storage.local.get(['lyricsState', 'activeLyric', 'syncEnabled', 'pipBounds', 'panelBounds'], (data) => {
         if (chrome.runtime.lastError || !data) return;
         cachedLyricsState = data.lyricsState || null;
         cachedActiveLyric = data.activeLyric || null;
         cachedSyncEnabled = data.syncEnabled !== false;
         if (data.pipBounds) {
           cachedPipBounds = clampBounds(data.pipBounds);
+        }
+        if (data.panelBounds) {
+          cachedPanelBounds = data.panelBounds;
+          if (panelHost) applyPanelBounds(panelHost);
         }
         refreshCachedTimedLines();
         if (isPiPOpen()) renderPiPLyrics();
@@ -159,6 +164,10 @@
     }
     if ('pipBounds' in changes && changes.pipBounds.newValue) {
       cachedPipBounds = clampBounds(changes.pipBounds.newValue);
+    }
+    if ('panelBounds' in changes && changes.panelBounds.newValue) {
+      cachedPanelBounds = changes.panelBounds.newValue;
+      if (panelHost && !panelDrag) applyPanelBounds(panelHost);
     }
     if (isPiPOpen()) renderPiPLyrics();
   }
@@ -1147,11 +1156,163 @@
   }
 
   // ════════════════════════════════════════════════════════════════════════
+  // FLOATING PANEL (Panel Melayang) — the full popup UI in an in-page window
+  // ════════════════════════════════════════════════════════════════════════
+  // A Shadow-DOM host holding a slim title bar (drag + close) and an iframe
+  // of popup.html?panel=1, so every popup feature works unchanged. The glass
+  // lives on the panel itself: its backdrop-filter blurs the host page behind
+  // the iframe (the iframe document is transparent in panel mode), which a
+  // Chrome action popup can never do. Toggled by the toolbar icon in panel
+  // mode (background.js onClicked); on non-music tabs the background injects
+  // this content script first, then toggles.
+  const PANEL_WIDTH = 420;
+  const PANEL_TITLEBAR_HEIGHT = 30;
+  let panelHost = null;
+  let panelShadow = null;
+  let panelOpen = false;
+  let panelDrag = null;
+
+  const PANEL_CSS = `
+    .ls-panel { width: 420px; height: 630px; border-radius: 18px; overflow: hidden;
+      display: flex; flex-direction: column;
+      background: rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(24px) saturate(160%);
+      -webkit-backdrop-filter: blur(24px) saturate(160%);
+      border: 1px solid rgba(255, 255, 255, 0.30);
+      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+    .ls-titlebar { height: 30px; flex-shrink: 0; display: flex; align-items: center; gap: 8px;
+      padding: 0 8px 0 14px; cursor: grab; user-select: none;
+      font: 600 12px Inter, -apple-system, "Segoe UI", sans-serif; color: #fafafa;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); }
+    .ls-titlebar:active { cursor: grabbing; }
+    .ls-dot { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; flex-shrink: 0; }
+    .ls-close { margin-left: auto; width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.10);
+      color: #fff; font-size: 12px; line-height: 1; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; padding: 0; }
+    .ls-close:hover { background: rgba(255, 255, 255, 0.25); }
+    .ls-frame { flex: 1; width: 100%; border: 0; background: transparent; display: block; }
+  `;
+
+  function applyPanelBounds(host) {
+    if (
+      cachedPanelBounds &&
+      Number.isFinite(cachedPanelBounds.left) &&
+      Number.isFinite(cachedPanelBounds.top)
+    ) {
+      host.style.left = Math.max(0, Math.min(window.innerWidth - 100, Math.round(cachedPanelBounds.left))) + 'px';
+      host.style.top = Math.max(0, Math.min(window.innerHeight - 60, Math.round(cachedPanelBounds.top))) + 'px';
+      host.style.right = 'auto';
+    } else {
+      host.style.top = '12px';
+      host.style.right = '12px';
+      host.style.left = 'auto';
+    }
+  }
+
+  function createPanel() {
+    if (panelHost) return;
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;z-index:2147483647;';
+    applyPanelBounds(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = PANEL_CSS;
+    const panel = document.createElement('div');
+    panel.className = 'ls-panel';
+    const bar = document.createElement('div');
+    bar.className = 'ls-titlebar';
+    const dot = document.createElement('span');
+    dot.className = 'ls-dot';
+    const label = document.createElement('span');
+    label.textContent = 'Lyric Sync — Panel Melayang';
+    const close = document.createElement('button');
+    close.className = 'ls-close';
+    close.type = 'button';
+    close.textContent = '✕';
+    close.title = 'Tutup panel';
+    close.addEventListener('click', (e) => { e.stopPropagation(); hidePanel(); });
+    bar.appendChild(dot);
+    bar.appendChild(label);
+    bar.appendChild(close);
+    bar.addEventListener('mousedown', onPanelDragStart);
+    const frame = document.createElement('iframe');
+    frame.className = 'ls-frame';
+    frame.src = chrome.runtime.getURL('popup/popup.html?panel=1');
+    panel.appendChild(bar);
+    panel.appendChild(frame);
+    shadow.appendChild(style);
+    shadow.appendChild(panel);
+    (document.body || document.documentElement).appendChild(host);
+    panelHost = host;
+    panelShadow = shadow;
+  }
+
+  function isPanelOpen() {
+    return !!(panelOpen && panelHost && panelHost.isConnected);
+  }
+
+  function togglePanel() {
+    if (!panelHost) createPanel();
+    panelOpen = !panelOpen;
+    panelHost.style.display = panelOpen ? 'block' : 'none';
+    return panelOpen;
+  }
+
+  function hidePanel() {
+    panelOpen = false;
+    if (panelHost) panelHost.style.display = 'none';
+  }
+
+  function destroyPanel() {
+    panelOpen = false;
+    panelDrag = null;
+    if (panelHost) {
+      panelHost.remove();
+      panelHost = null;
+      panelShadow = null;
+    }
+  }
+
+  function onPanelDragStart(e) {
+    if (e.button !== 0 || !panelHost) return;
+    if (e.target && e.target.closest && e.target.closest('.ls-close')) return;
+    const rect = panelHost.getBoundingClientRect();
+    // Switch from right-anchored to explicit left/top on first drag.
+    panelHost.style.left = rect.left + 'px';
+    panelHost.style.top = rect.top + 'px';
+    panelHost.style.right = 'auto';
+    panelDrag = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+    document.addEventListener('mousemove', onPanelDragMove);
+    document.addEventListener('mouseup', onPanelDragEnd, { once: true });
+    e.preventDefault();
+  }
+
+  function onPanelDragMove(e) {
+    if (!panelDrag || !panelHost) return;
+    const left = Math.max(-PANEL_WIDTH + 80, Math.min(window.innerWidth - 80, e.clientX - panelDrag.dx));
+    const top = Math.max(0, Math.min(window.innerHeight - PANEL_TITLEBAR_HEIGHT, e.clientY - panelDrag.dy));
+    panelHost.style.left = left + 'px';
+    panelHost.style.top = top + 'px';
+  }
+
+  function onPanelDragEnd() {
+    document.removeEventListener('mousemove', onPanelDragMove);
+    if (panelDrag && panelHost) {
+      const rect = panelHost.getBoundingClientRect();
+      cachedPanelBounds = { left: Math.round(rect.left), top: Math.round(rect.top) };
+      try { chrome.storage?.local?.set({ panelBounds: cachedPanelBounds }); } catch (_) {}
+    }
+    panelDrag = null;
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
   // LIFECYCLE & RUNTIME MESSAGING
   // ════════════════════════════════════════════════════════════════════════
 
   function cleanup() {
     dismissGesturePrompt();
+    destroyPanel();
     closeLyricsPiP();
     if (pollIntervalId) {
       clearInterval(pollIntervalId);
@@ -1418,6 +1579,12 @@ function clickFirst(...selectors) {
       if (message.type === 'OPEN_PIP_LYRICS') {
         openLyricsPiP().then(sendResponse);
         return true;
+      }
+
+      if (message.type === 'TOGGLE_PANEL') {
+        const open = togglePanel();
+        sendResponse({ ok: true, open });
+        return false;
       }
 
       return false;

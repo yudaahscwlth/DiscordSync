@@ -15,6 +15,38 @@ const fetcher = new LyricsFetcher();
 let isInitialized = false;
 let lastPlayerPing = 0;
 
+// Display mode: "popup" (action popup window) or "panel" (floating in-page
+// panel). In panel mode the action popup is cleared, so icon clicks fire
+// chrome.action.onClicked instead of opening the popup.
+async function applyDisplayMode(mode) {
+  try {
+    await chrome.action.setPopup({
+      popup: mode === "panel" ? "" : "popup/popup.html",
+    });
+  } catch (err) {
+    console.error("[Background] Error applying display mode:", err);
+  }
+}
+
+// Panel mode: the toolbar icon toggles the floating panel. If the active tab
+// has no content script (e.g. Instagram), inject it first, then toggle.
+chrome.action.onClicked.addListener(async (tab) => {
+  if (!tab || typeof tab.id !== "number") return;
+  try {
+    await chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_PANEL" });
+  } catch (_) {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ["content.js"],
+      });
+      await chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_PANEL" });
+    } catch (err) {
+      console.error("[Background] Error opening floating panel:", err);
+    }
+  }
+});
+
 const DEFAULT_SETTINGS = {
   updateInterval: 10000,
   showArtist: true,
@@ -26,6 +58,7 @@ const DEFAULT_SETTINGS = {
   translationLanguage: "off",
   translationMode: "bilingual",
   resetSessionOnClose: true,
+  displayMode: "popup",
 };
 
 function buildDiscordStatusText(lyricObj, song, settings) {
@@ -281,6 +314,7 @@ async function init() {
   // Restore updateInterval setting to statusClient
   const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
   statusClient.setMinInterval(settings.updateInterval);
+  await applyDisplayMode(settings.displayMode || "popup");
 
   const syncEnabled = data.syncEnabled !== false;
   const alive = data.currentSong
@@ -1195,6 +1229,13 @@ async function handleMessage(message, sender) {
       await chrome.storage.local.set({ settings: fullSettings });
       if (settings && typeof settings.updateInterval === "number") {
         statusClient.setMinInterval(settings.updateInterval);
+      }
+      if (
+        settings &&
+        settings.displayMode &&
+        settings.displayMode !== prevSettings.displayMode
+      ) {
+        await applyDisplayMode(settings.displayMode);
       }
 
       // If current song is from a disabled source, clear it
