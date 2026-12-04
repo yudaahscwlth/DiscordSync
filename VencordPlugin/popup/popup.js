@@ -26,8 +26,12 @@ let isPipActive = false;
 // 480px — beyond that the pane scrolls inside the iframe (as in the
 // browser-action popup). The header/lyrics parts are single cards with a
 // natural height. A ResizeObserver catches every resize (song change, tab
-// switch, lyric FLIP animation) without a feedback loop: it observes the
-// document content, not the iframe element's height.
+// switch, lyric change).
+// v32: measure the BODY, not documentElement. documentElement.scrollHeight
+// is floored by the iframe viewport height, so the iframe could grow but
+// never shrink (a feedback loop: the reported height kept the iframe tall,
+// which kept scrollHeight tall). body.scrollHeight tracks the content
+// both ways (measured 230 -> 204 -> 187 as lyrics shortened).
 const PANEL_MAIN_MAX_HEIGHT = 480;
 function measurePanelPartHeight() {
   if (PANEL_PART === 'main') {
@@ -47,7 +51,7 @@ function measurePanelPartHeight() {
       return Math.min(tabs.offsetHeight + pane.scrollHeight, PANEL_MAIN_MAX_HEIGHT);
     }
   }
-  return document.documentElement.scrollHeight;
+  return document.body.scrollHeight;
 }
 function reportPanelPartHeight() {
   if (!PANEL_MODE || !PANEL_PART) return;
@@ -550,6 +554,14 @@ let lyricsCardAnimEndHandler = null;
 function animateLyricsCardHeight(mutate) {
   const card = document.querySelector('.lyrics-card');
   if (!card) { mutate(); return; }
+  // v32: in the panel's lyrics iframe the FLIP animation clips the content
+  // (overflow:hidden while the card grows to a taller lyric) and makes the
+  // iframe resize in steps — it reads as a cut-off line + blink on every
+  // lyric change. The iframe already resizes to the card, so skip the
+  // animation there: mutate directly and report the new height at once
+  // (do not rely only on the ResizeObserver — it is the only other
+  // reporter for lyric-driven height changes).
+  if (PANEL_PART === 'lyrics') { mutate(); reportPanelPartHeight(); return; }
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { mutate(); return; }
   capLyricsCardHeight();
   const startHeight = card.offsetHeight;
@@ -979,6 +991,11 @@ function saveSettings() {
       });
     }
   });
+  // v32 audit: a setting change can show/hide a row (custom emoji input,
+  // translation options), changing the main part's height. The main part's
+  // body is 100vh, so its ResizeObserver never fires on content changes —
+  // report explicitly, or the iframe keeps the old height.
+  reportPanelPartHeight();
 }
 
 // Add event listeners for settings inputs
