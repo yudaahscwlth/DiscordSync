@@ -118,28 +118,34 @@ body.panel-mode .settings-card {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 12px rgba(0, 0, 0, 0.25);
 }
 
-/* Undo the tab-card join: separate pill tab bar (mockup .tabs) with a gap
-   above the first card, which becomes a standalone rounded card again. */
+/* Header is a glass card in the mockup (p-head), not a plain row. */
+body.panel-mode .app-header {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.30);
+  border-radius: 18px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+/* Tabs + first card are ONE card in the mockup (p-main) — the popup's own
+   join, kept in panel mode and adapted to the dark theme (the v27 un-join
+   was a misread: the complaint was the white, not the join). */
 body.panel-mode .app-tabs {
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: none;
 }
 body.panel-mode main.app-content:has(.content-pane.active) .app-tabs {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
-  margin-bottom: 14px;
-  padding: 3px;
-  box-shadow: none;
+  border-color: rgba(255, 255, 255, 0.30);
+  border-radius: 18px 18px 0 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 body.panel-mode main.app-content:has(#tab-dashboard.active) .now-playing-card,
 body.panel-mode main.app-content:has(#tab-accounts.active) #active-account-card,
 body.panel-mode main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of-type {
-  border-radius: var(--radius-lg);
-  border-top: 1px solid rgba(255, 255, 255, 0.30);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 12px rgba(0, 0, 0, 0.25);
+  border-radius: 0 0 18px 18px;
+  border-top: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
 }
 body.panel-mode .tab-btn {
   color: rgba(255, 255, 255, 0.75);

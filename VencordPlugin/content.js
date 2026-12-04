@@ -1172,18 +1172,22 @@
   let panelOpen = false;
   let panelDrag = null;
 
-  // No title bar: the panel IS the popup UI (1:1 with the mockup) — its top
-  // edge is the popup's own header. Close + drag are small dark buttons
-  // overlapping the top corners, so they read on any page behind the panel.
+  // The mockup has NO outer container: just 3 glass cards floating on the
+  // page. So this panel is invisible — no background, border or shadow. It
+  // only carries the backdrop-filter: per-card blur is impossible through an
+  // iframe (a filter inside it can only blur the iframe's own document), so
+  // the blur lives here, over the whole panel area, and the iframe's cards
+  // sit on top of it. Close + drag are small dark buttons overlapping the
+  // top corners, so they read on any page behind the panel.
   const PANEL_CSS = `
     .ls-wrap { position: relative; width: 420px; height: 600px; }
     .ls-panel { width: 100%; height: 100%; border-radius: 18px; overflow: hidden;
       display: flex; flex-direction: column;
-      background: rgba(255, 255, 255, 0.12);
+      background: transparent;
       backdrop-filter: blur(24px) saturate(160%);
       -webkit-backdrop-filter: blur(24px) saturate(160%);
-      border: 1px solid rgba(255, 255, 255, 0.30);
-      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+      border: none;
+      box-shadow: none; }
     .ls-corner { position: absolute; top: -11px; width: 28px; height: 28px; border-radius: 50%;
       border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(20, 20, 20, 0.75);
       color: #fff; font-size: 13px; line-height: 1; cursor: pointer; z-index: 2;
