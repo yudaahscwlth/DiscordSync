@@ -128,7 +128,33 @@
             </div>
             </div>
             <div class="progress-wrap">
-              <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+              <div class="progress-track">
+                <svg class="progress-wave-svg" viewBox="0 0 380 42" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+                  <defs>
+                    <filter id="progress-wave-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="380" height="42">
+                      <feGaussianBlur in="SourceGraphic" stdDeviation="4.2" result="blur" />
+                      <feComponentTransfer in="blur" result="softGlow">
+                        <feFuncA type="linear" slope="0.72" />
+                      </feComponentTransfer>
+                      <feMerge>
+                        <feMergeNode in="softGlow" />
+                        <feMergeNode in="SourceGraphic" />
+                      </feMerge>
+                    </filter>
+                    <clipPath id="progress-wave-clip">
+                      <rect id="progress-fill" x="0" y="0" width="0" height="42" />
+                    </clipPath>
+                    <path id="progress-wave-path" d="M 10 21 C 13.75 18.49, 17.50 16.20, 21.25 16.20 C 25.00 16.20, 28.75 18.49, 32.50 21.00 C 36.25 23.51, 40.00 25.80, 43.75 25.80 C 47.50 25.80, 51.25 23.51, 55.00 21.00 C 58.75 18.49, 62.50 16.20, 66.25 16.20 C 70.00 16.20, 73.75 18.49, 77.50 21.00 C 81.25 23.51, 85.00 25.80, 88.75 25.80 C 92.50 25.80, 96.25 23.51, 100.00 21.00 C 103.75 18.49, 107.50 16.20, 111.25 16.20 C 115.00 16.20, 118.75 18.49, 122.50 21.00 C 126.25 23.51, 130.00 25.80, 133.75 25.80 C 137.50 25.80, 141.25 23.51, 145.00 21.00 C 148.75 18.49, 152.50 16.20, 156.25 16.20 C 160.00 16.20, 163.75 18.49, 167.50 21.00 C 171.25 23.51, 175.00 25.80, 178.75 25.80 C 182.50 25.80, 186.25 23.51, 190.00 21.00 C 193.75 18.49, 197.50 16.20, 201.25 16.20 C 205.00 16.20, 208.75 18.49, 212.50 21.00 C 216.25 23.51, 220.00 25.80, 223.75 25.80 C 227.50 25.80, 231.25 23.51, 235.00 21.00 C 238.75 18.49, 242.50 16.20, 246.25 16.20 C 250.00 16.20, 253.75 18.49, 257.50 21.00 C 261.25 23.51, 265.00 25.80, 268.75 25.80 C 272.50 25.80, 276.25 23.51, 280.00 21.00 C 283.75 18.49, 287.50 16.20, 291.25 16.20 C 295.00 16.20, 298.75 18.49, 302.50 21.00 C 306.25 23.51, 310.00 25.80, 313.75 25.80 C 317.50 25.80, 321.25 23.51, 325.00 21.00 C 328.75 18.49, 332.50 16.20, 336.25 16.20 C 340.00 16.20, 343.75 18.49, 347.50 21.00 C 351.25 23.51, 355.00 25.80, 358.75 25.80 C 362.50 25.80, 366.25 23.51, 370.00 21.00" />
+                  </defs>
+                  <use href="#progress-wave-path" class="progress-wave-base" />
+                  <g filter="url(#progress-wave-glow)">
+                    <g clip-path="url(#progress-wave-clip)">
+                      <use href="#progress-wave-path" class="progress-wave-played" />
+                    </g>
+                  </g>
+                  <circle id="progress-knob" class="progress-wave-knob" cx="10" cy="21" r="6" />
+                </svg>
+              </div>
               <div class="progress-times"><span id="progress-elapsed">00:00</span><span id="progress-remaining">-00:00</span></div>
             </div>
             <div class="controls-row">
@@ -341,8 +367,8 @@
                 >
               </div>
               <select class="setting-select" id="setting-display-mode">
-                <option value="popup" selected>Popup</option>
-                <option value="panel">Floating Panel</option>
+                <option value="panel" selected>Floating Panel</option>
+                <option value="popup">Popup</option>
               </select>
             </div>
 

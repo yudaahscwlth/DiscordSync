@@ -58,7 +58,7 @@ const DEFAULT_SETTINGS = {
   translationLanguage: "off",
   translationMode: "bilingual",
   resetSessionOnClose: true,
-  displayMode: "popup",
+  displayMode: "panel",
 };
 
 function buildDiscordStatusText(lyricObj, song, settings) {
@@ -102,6 +102,255 @@ let logQueue = Promise.resolve();
 function songKey(song) {
   return song && song.title ? `${song.title}\u0000${song.artist || ""}` : "";
 }
+
+// ════════════════════════════════════════════════════════════════════════
+// NATIVE WINDOWS 11 ACRYLIC LYRICS OVERLAY (VireoOverlay.exe via Native Messaging)
+// ════════════════════════════════════════════════════════════════════════
+const NATIVE_OVERLAY_HOST = "com.vireo.lyrics_overlay";
+let nativeOverlayPort = null;
+let nativeOverlayOpen = false;
+
+function buildNativeOverlayPayload(song, lyricsState, activeLyric) {
+  if (!song || !song.title) {
+    return {
+      type: "lyric",
+      prev: "",
+      active: "Play a song to display lyrics",
+      trans: "",
+      next: "",
+      paused: false,
+      muted: true,
+    };
+  }
+
+  const paused = !!song.paused;
+  const key = songKey(song);
+  const matches = lyricsState && lyricsState.songKey === key;
+
+  if (!matches || lyricsState.loading) {
+    return {
+      type: "lyric",
+      prev: "",
+      active: "Searching for lyrics...",
+      trans: "",
+      next: "",
+      paused,
+      muted: true,
+    };
+  }
+  if (lyricsState.notFound) {
+    return {
+      type: "lyric",
+      prev: "",
+      active: "Lyrics not available",
+      trans: "",
+      next: "",
+      paused,
+      muted: true,
+    };
+  }
+  if (lyricsState.instrumental) {
+    return {
+      type: "lyric",
+      prev: "",
+      active: "♪ Instrumental ♪",
+      trans: "",
+      next: "",
+      paused,
+      muted: true,
+    };
+  }
+
+  const lines = Array.isArray(lyricsState.allLines) ? lyricsState.allLines : [];
+  const transLines = Array.isArray(lyricsState.translatedLines)
+    ? lyricsState.translatedLines
+    : [];
+
+  if (activeLyric && lines.length > 0) {
+    if (activeLyric.isIntro || activeLyric.index === -1) {
+      return {
+        type: "lyric",
+        prev: "",
+        active: "♪ · · · ♪",
+        trans: "",
+        next: lines[0] || "",
+        paused,
+        muted: true,
+      };
+    }
+    const idx =
+      typeof activeLyric.index === "number" ? activeLyric.index : 0;
+    return {
+      type: "lyric",
+      prev: idx > 0 ? lines[idx - 1] || "" : "",
+      active: activeLyric.text || lines[idx] || "",
+      trans: activeLyric.translation || transLines[idx] || "",
+      next: idx + 1 < lines.length ? lines[idx + 1] || "" : "",
+      paused,
+      muted: false,
+    };
+  }
+
+  if (lines.length > 0) {
+    return {
+      type: "lyric",
+      prev: "",
+      active: lines[0],
+      trans: transLines[0] || "",
+      next: lines[1] || "",
+      paused,
+      muted: false,
+    };
+  }
+
+  return {
+    type: "lyric",
+    prev: "",
+    active: "Preparing sync...",
+    trans: "",
+    next: "",
+    paused,
+    muted: true,
+  };
+}
+
+async function pushStateToNativeOverlay() {
+  if (!nativeOverlayPort || !nativeOverlayOpen) return;
+  try {
+    const data = await chrome.storage.local.get([
+      "currentSong",
+      "lyricsState",
+      "activeLyric",
+    ]);
+    if (!nativeOverlayPort || !nativeOverlayOpen) return;
+    const payload = buildNativeOverlayPayload(
+      data.currentSong,
+      data.lyricsState,
+      data.activeLyric,
+    );
+    nativeOverlayPort.postMessage(payload);
+  } catch (_) {}
+}
+
+function closeNativeOverlay() {
+  const port = nativeOverlayPort;
+  nativeOverlayPort = null;
+  nativeOverlayOpen = false;
+  if (port) {
+    try {
+      port.postMessage({ type: "close" });
+    } catch (_) {}
+    try {
+      port.disconnect();
+    } catch (_) {}
+  }
+  chrome.runtime
+    .sendMessage({ type: "PIP_STATE_CHANGED", active: false })
+    .catch(() => {});
+}
+
+function openNativeOverlay() {
+  if (nativeOverlayPort && nativeOverlayOpen) {
+    pushStateToNativeOverlay();
+    return Promise.resolve({ success: true, active: true, mode: "native" });
+  }
+
+  if (!chrome.runtime || typeof chrome.runtime.connectNative !== "function") {
+    return Promise.resolve({
+      success: false,
+      unavailable: true,
+      error: "Native Messaging API unavailable",
+    });
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      resolve(res);
+    };
+
+    try {
+      const port = chrome.runtime.connectNative(NATIVE_OVERLAY_HOST);
+      nativeOverlayPort = port;
+
+      const readyTimer = setTimeout(() => {
+        if (nativeOverlayPort === port && !settled) {
+          nativeOverlayOpen = true;
+          pushStateToNativeOverlay();
+          chrome.runtime
+            .sendMessage({ type: "PIP_STATE_CHANGED", active: true })
+            .catch(() => {});
+          finish({ success: true, active: true, mode: "native" });
+        }
+      }, 450);
+
+      port.onMessage.addListener((msg) => {
+        if (!msg || typeof msg !== "object") return;
+        if (msg.type === "ready") {
+          clearTimeout(readyTimer);
+          nativeOverlayOpen = true;
+          pushStateToNativeOverlay();
+          chrome.runtime
+            .sendMessage({ type: "PIP_STATE_CHANGED", active: true })
+            .catch(() => {});
+          finish({ success: true, active: true, mode: "native" });
+        } else if (msg.type === "closed") {
+          clearTimeout(readyTimer);
+          if (nativeOverlayPort === port) {
+            nativeOverlayPort = null;
+            nativeOverlayOpen = false;
+            chrome.runtime
+              .sendMessage({ type: "PIP_STATE_CHANGED", active: false })
+              .catch(() => {});
+          }
+        }
+      });
+
+      port.onDisconnect.addListener(() => {
+        clearTimeout(readyTimer);
+        const errMsg = chrome.runtime.lastError?.message || "";
+        const wasOpen = nativeOverlayOpen;
+        if (nativeOverlayPort === port) {
+          nativeOverlayPort = null;
+          nativeOverlayOpen = false;
+        }
+        if (!settled) {
+          finish({
+            success: false,
+            unavailable: true,
+            error: errMsg || "Native overlay host not registered.",
+          });
+        } else if (wasOpen) {
+          chrome.runtime
+            .sendMessage({ type: "PIP_STATE_CHANGED", active: false })
+            .catch(() => {});
+        }
+      });
+    } catch (err) {
+      nativeOverlayPort = null;
+      nativeOverlayOpen = false;
+      finish({
+        success: false,
+        unavailable: true,
+        error: err ? String(err.message || err) : "Failed to connect native overlay",
+      });
+    }
+  });
+}
+
+// Keep VireoOverlay.exe synced automatically whenever song, lyrics, or active line updates
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !nativeOverlayOpen) return;
+  if (
+    "activeLyric" in changes ||
+    "lyricsState" in changes ||
+    "currentSong" in changes
+  ) {
+    pushStateToNativeOverlay();
+  }
+});
 
 // Last songKey a cover lookup was attempted for — the lookup must run at most
 // once per song, but also for a song that was already playing across a reload
@@ -334,7 +583,7 @@ async function init() {
   // Restore updateInterval setting to statusClient
   const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
   statusClient.setMinInterval(settings.updateInterval);
-  await applyDisplayMode(settings.displayMode || "popup");
+  await applyDisplayMode(settings.displayMode || "panel");
 
   const syncEnabled = data.syncEnabled !== false;
   const alive = data.currentSong
@@ -1029,20 +1278,21 @@ async function handleMessage(message, sender) {
     case "MEDIA_CONTROL": {
       const data = await chrome.storage.local.get(["currentSong"]);
       if (data.currentSong && data.currentSong.tabId) {
+        const controlPayload = {
+          type: "MEDIA_CONTROL",
+          action: message.action,
+        };
+        if (typeof message.positionMs === "number" && Number.isFinite(message.positionMs)) {
+          controlPayload.positionMs = message.positionMs;
+        }
         try {
-          await chrome.tabs.sendMessage(data.currentSong.tabId, {
-            type: "MEDIA_CONTROL",
-            action: message.action,
-          });
+          await chrome.tabs.sendMessage(data.currentSong.tabId, controlPayload);
         } catch (_) {
           // No content script in the tab (stale tab from before the transport
           // feature) — inject it and retry once instead of dropping the click.
           await injectContentScriptsToOpenTabs().catch(() => {});
           chrome.tabs
-            .sendMessage(data.currentSong.tabId, {
-              type: "MEDIA_CONTROL",
-              action: message.action,
-            })
+            .sendMessage(data.currentSong.tabId, controlPayload)
             .catch(() => {});
         }
       }
@@ -1337,6 +1587,19 @@ async function handleMessage(message, sender) {
       return { success: true };
     }
 
+    case "OPEN_NATIVE_OVERLAY": {
+      return await openNativeOverlay();
+    }
+
+    case "CLOSE_NATIVE_OVERLAY": {
+      closeNativeOverlay();
+      return { success: true, active: false };
+    }
+
+    case "GET_NATIVE_OVERLAY_STATUS": {
+      return { active: !!(nativeOverlayPort && nativeOverlayOpen) };
+    }
+
     default:
       return { error: "Unknown message type" };
   }
@@ -1453,6 +1716,7 @@ chrome.runtime.onStartup.addListener(async () => {
   );
   const data = await chrome.storage.local.get(["settings"]);
   const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  await applyDisplayMode(settings.displayMode || "panel");
   if (settings.resetSessionOnClose) {
     await chrome.storage.local.remove([
       "activeToken",

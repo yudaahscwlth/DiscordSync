@@ -1,0 +1,9 @@
+{
+    "name":  "com.vireo.lyrics_overlay",
+    "description":  "Vireo Native Windows 11 Acrylic Lyrics Overlay",
+    "path":  "D:\\DiscordSync\\VencordPlugin\\overlay\\VireoOverlay.exe",
+    "type":  "stdio",
+    "allowed_origins":  [
+                            "chrome-extension://belddichcmkhhghkoigahpplggeceibh/"
+                        ]
+}

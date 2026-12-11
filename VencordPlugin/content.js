@@ -42,7 +42,7 @@
   let cachedSyncedRaw = null;
   let cachedActiveLyric = null;
   let cachedSyncEnabled = true;
-  let cachedPipBounds = { width: 380, height: 112 };
+  let cachedPipBounds = { width: 400, height: 148 };
   let cachedPanelBounds = null; // { left, top } once the panel was dragged; null = top-right default
 
   // Document Picture-in-Picture state (freely resizable top/bottom/left/right)
@@ -57,6 +57,7 @@
   let lastRenderedNext = null;
   let lastRenderedMuted = null;
   let lastRenderedPaused = null;
+  let lastRenderedCover = null;
 
   let gesturePromptEl = null;
   let gesturePromptTimer = null;
@@ -122,8 +123,8 @@
     const w = Number(bounds?.width);
     const h = Number(bounds?.height);
     return {
-      width: Number.isFinite(w) ? Math.min(1200, Math.max(220, Math.round(w))) : 380,
-      height: Number.isFinite(h) ? Math.min(600, Math.max(64, Math.round(h))) : 112
+      width: Number.isFinite(w) ? Math.min(1200, Math.max(220, Math.round(w))) : 400,
+      height: Number.isFinite(h) ? Math.min(600, Math.max(64, Math.round(h))) : 148
     };
   }
 
@@ -535,20 +536,48 @@
       width: 100vw;
       height: 100vh;
       overflow: hidden;
-      font-family: 'Plus Jakarta Sans', 'Inter', 'Segoe UI Variable Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
       text-rendering: optimizeLegibility;
       user-select: none;
-      color: #fafafa;
-      background:
-        radial-gradient(125% 95% at 50% -18%, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 60%),
-        radial-gradient(95% 85% at 50% 118%, rgba(161, 161, 170, 0.045) 0%, rgba(161, 161, 170, 0) 64%),
-        linear-gradient(180deg, #16161a 0%, #101013 54%, #0b0b0e 100%);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+      color: #ffffff;
+      background: #121215;
     }
 
+    /* Atmospheric ambient backdrop behind the frosted glass surface */
+    .pip-shell {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background:
+        radial-gradient(110% 95% at 15% 10%, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 60%),
+        radial-gradient(100% 90% at 88% 92%, rgba(212, 212, 216, 0.10) 0%, rgba(212, 212, 216, 0) 62%),
+        linear-gradient(160deg, #1b1b20 0%, #111114 55%, #0c0c0f 100%);
+    }
+
+    .pip-bg-art {
+      position: absolute;
+      inset: -24px;
+      background-size: cover;
+      background-position: center;
+      filter: blur(34px) saturate(160%) brightness(0.46);
+      transform: scale(1.18);
+      opacity: 0;
+      transition: opacity 0.45s ease;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .pip-bg-art.has-art {
+      opacity: 1;
+    }
+
+    /* Frosted glassmorphism layer — matches the floating panel's lyrics card */
     .lyrics-stage {
+      position: relative;
+      z-index: 1;
       width: 100%;
       height: 100%;
       display: flex;
@@ -556,8 +585,18 @@
       align-items: center;
       justify-content: center;
       text-align: center;
-      padding: clamp(6px, 7vh, 22px) clamp(14px, 5vw, 34px);
-      gap: clamp(3px, 2.2vh, 10px);
+      padding: clamp(8px, 8vh, 22px) clamp(14px, 5vw, 32px);
+      gap: clamp(4px, 2.6vh, 10px);
+      background: linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.14) 0%,
+        rgba(255, 255, 255, 0.08) 100%
+      );
+      backdrop-filter: blur(24px) saturate(160%);
+      -webkit-backdrop-filter: blur(24px) saturate(160%);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.36),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.20);
       transition: opacity 0.25s ease;
     }
 
@@ -565,38 +604,38 @@
       opacity: 0.78;
     }
 
-    /* Previous line: automatically appears when window is resized taller */
+    /* Previous lyric line (matches floating panel .lyric-line.previous) */
     .lyric-prev {
-      display: none;
+      display: -webkit-box;
       max-width: 92%;
-      font-size: clamp(11px, min(3.2vw, 8.2vh), 15px);
+      font-size: clamp(11px, min(3.1vw, 8.2vh), 14px);
       font-weight: 450;
-      line-height: 1.3;
-      letter-spacing: -0.01em;
-      color: rgba(161, 161, 170, 0.34);
+      line-height: 1.4;
+      letter-spacing: -0.005em;
+      color: rgba(255, 255, 255, 0.5);
+      opacity: 0.78;
       text-wrap: balance;
       overflow-wrap: anywhere;
       word-break: break-word;
       overflow: hidden;
       -webkit-line-clamp: 1;
       -webkit-box-orient: vertical;
+      will-change: transform, opacity;
     }
 
     .lyric-prev:empty {
       display: none !important;
     }
 
-    /* Active lyric line: scales smoothly with both width (left/right) and height (top/bottom) */
+    /* Active lyric line — bold white with soft shadow, no box (matches panel-mode .lyric-line.active) */
     .lyric-active {
       max-width: 96%;
-      font-size: clamp(13.5px, min(4.6vw, 15.5vh), 26px);
-      font-weight: 600;
-      line-height: 1.32;
-      letter-spacing: -0.022em;
-      color: #fafafa;
-      text-shadow:
-        0 1px 18px rgba(255, 255, 255, 0.08),
-        0 2px 8px rgba(0, 0, 0, 0.45);
+      font-size: clamp(14.5px, min(4.6vw, 15vh), 25px);
+      font-weight: 800;
+      line-height: 1.35;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
       text-wrap: balance;
       overflow-wrap: anywhere;
       word-break: break-word;
@@ -609,19 +648,23 @@
     }
 
     .lyric-active.is-muted {
-      font-weight: 500;
-      color: rgba(212, 212, 216, 0.6);
-      text-shadow: none;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.65);
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.35);
     }
 
-    /* Translated meaning line directly beneath active lyric */
+    /* Translated meaning line directly beneath active lyric (matches .lyric-translation) */
     .lyric-trans {
-      max-width: 94%;
-      font-size: clamp(11.5px, min(3.7vw, 11.5vh), 18px);
-      font-weight: 500;
-      line-height: 1.32;
-      letter-spacing: -0.012em;
-      color: rgba(212, 212, 216, 0.82);
+      max-width: 92%;
+      margin-top: 2px;
+      padding-top: 5px;
+      border-top: 1px solid rgba(255, 255, 255, 0.16);
+      font-size: clamp(11px, min(3.4vw, 10vh), 16px);
+      font-weight: 450;
+      line-height: 1.38;
+      letter-spacing: -0.005em;
+      color: rgba(255, 255, 255, 0.72);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
       text-wrap: balance;
       overflow-wrap: anywhere;
       word-break: break-word;
@@ -636,14 +679,15 @@
       display: none;
     }
 
-    /* Next lyric line: clean preview below active lyric */
+    /* Next lyric line (matches floating panel .lyric-line.next) */
     .lyric-next {
       max-width: 92%;
-      font-size: clamp(11.5px, min(3.4vw, 10vh), 16.5px);
+      font-size: clamp(11px, min(3.1vw, 8.2vh), 14px);
       font-weight: 450;
-      line-height: 1.32;
-      letter-spacing: -0.012em;
-      color: rgba(161, 161, 170, 0.56);
+      line-height: 1.4;
+      letter-spacing: -0.005em;
+      color: rgba(255, 255, 255, 0.5);
+      opacity: 0.78;
       text-wrap: balance;
       overflow-wrap: anywhere;
       word-break: break-word;
@@ -658,15 +702,18 @@
       display: none;
     }
 
-    /* When bilingual translation is active in compact height, prioritize Active + Translation cleanly */
-    @media (max-height: 162px) {
+    /* Compact height: keep Active + Next (or Active + Translation) crisp without crowding */
+    @media (max-height: 122px) {
+      .lyric-prev {
+        display: none !important;
+      }
       .lyrics-stage.has-translation .lyric-next {
         display: none;
       }
     }
 
     /* Ultra-short strip mode (resized very thin vertically) */
-    @media (max-height: 76px) {
+    @media (max-height: 82px) {
       .lyrics-stage {
         padding: 4px clamp(12px, 4.5vw, 28px);
         gap: 0;
@@ -680,27 +727,11 @@
       }
     }
 
-    @media (min-height: 77px) and (max-height: 92px) {
-      .lyrics-stage:not(.has-translation) {
-        padding: 4px clamp(12px, 4.5vw, 28px);
-        gap: 0;
-      }
-      .lyrics-stage:not(.has-translation) .lyric-next {
-        display: none !important;
-      }
-    }
-
-    /* Tall mode (resized taller vertically): reveal full context (Prev + Active + Trans + Next) */
-    @media (min-height: 163px) {
-      .lyric-prev {
-        display: -webkit-box;
-      }
+    /* Tall mode: allow more wrapped lines when user drags window taller */
+    @media (min-height: 185px) {
       .lyric-active {
         -webkit-line-clamp: 4;
       }
-    }
-
-    @media (min-height: 205px) {
       .lyric-trans {
         -webkit-line-clamp: 3;
       }
@@ -733,7 +764,7 @@
     try {
       const fontLink = doc.createElement('link');
       fontLink.rel = 'stylesheet';
-      fontLink.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap';
+      fontLink.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap';
       doc.head.appendChild(fontLink);
     } catch (_) {}
 
@@ -742,6 +773,12 @@
     doc.head.appendChild(styleEl);
 
     doc.body.textContent = '';
+
+    const shell = doc.createElement('div');
+    shell.className = 'pip-shell';
+
+    const bgArt = doc.createElement('div');
+    bgArt.className = 'pip-bg-art';
 
     const stage = doc.createElement('main');
     stage.className = 'lyrics-stage';
@@ -763,9 +800,12 @@
     stage.appendChild(activeLine);
     stage.appendChild(transLine);
     stage.appendChild(nextLine);
-    doc.body.appendChild(stage);
+    shell.appendChild(bgArt);
+    shell.appendChild(stage);
+    doc.body.appendChild(shell);
 
     pipEls = {
+      bgArt,
       stage,
       prevLine,
       activeLine,
@@ -779,6 +819,7 @@
     lastRenderedNext = null;
     lastRenderedMuted = null;
     lastRenderedPaused = null;
+    lastRenderedCover = null;
   }
 
   function computeCurrentPiPLines() {
@@ -792,16 +833,16 @@
     const paused = !!timing.paused;
 
     if (!title) {
-      return { prev: '', active: 'Play a song to display lyrics', trans: '', next: '', muted: true, paused: false };
+      return { prev: '', active: 'Play a song to display lyrics', trans: '', next: '', muted: true, paused: false, cover: '' };
     }
     if (!stateMatchesSong || cachedLyricsState.loading) {
-      return { prev: '', active: 'Searching for lyrics...', trans: '', next: '', muted: true, paused };
+      return { prev: '', active: 'Searching for lyrics...', trans: '', next: '', muted: true, paused, cover };
     }
     if (cachedLyricsState.notFound) {
-      return { prev: '', active: 'Lyrics not available', trans: '', next: '', muted: true, paused };
+      return { prev: '', active: 'Lyrics not available', trans: '', next: '', muted: true, paused, cover };
     }
     if (cachedLyricsState.instrumental) {
-      return { prev: '', active: '♪ Instrumental ♪', trans: '', next: '', muted: true, paused };
+      return { prev: '', active: '♪ Instrumental ♪', trans: '', next: '', muted: true, paused, cover };
     }
     if (cachedLyricsState.syncedLyrics && cachedTimedLines.length > 0) {
       let idx = -1;
@@ -819,7 +860,8 @@
           trans: '',
           next: cachedTimedLines[0]?.text || '',
           muted: true,
-          paused
+          paused,
+          cover
         };
       }
       const transLines = cachedLyricsState.translatedLines || [];
@@ -829,7 +871,8 @@
         trans: cachedTimedLines[idx].translation || transLines[idx] || '',
         next: cachedTimedLines[idx + 1]?.text || '',
         muted: false,
-        paused
+        paused,
+        cover
       };
     }
     if (cachedLyricsState.plainLyrics) {
@@ -842,10 +885,11 @@
         trans: cachedActiveLyric?.translation || transLines[idx] || '',
         next: lines[idx + 1] || '',
         muted: false,
-        paused
+        paused,
+        cover
       };
     }
-    return { prev: '', active: 'Preparing sync...', trans: '', next: '', muted: true, paused };
+    return { prev: '', active: 'Preparing sync...', trans: '', next: '', muted: true, paused, cover };
   }
 
   function animateLyricTransition() {
@@ -891,7 +935,21 @@
   function renderPiPLyrics() {
     if (!isPiPOpen() || !pipEls) return;
 
-    const { prev, active, trans, next, muted, paused } = computeCurrentPiPLines();
+    const { prev, active, trans, next, muted, paused, cover } = computeCurrentPiPLines();
+
+    if (cover !== lastRenderedCover) {
+      lastRenderedCover = cover;
+      if (pipEls.bgArt) {
+        if (cover) {
+          const safeUrl = cover.replace(/["\\]/g, '\\$&');
+          pipEls.bgArt.style.backgroundImage = `url("${safeUrl}")`;
+          pipEls.bgArt.classList.add('has-art');
+        } else {
+          pipEls.bgArt.style.backgroundImage = '';
+          pipEls.bgArt.classList.remove('has-art');
+        }
+      }
+    }
 
     if (paused !== lastRenderedPaused) {
       lastRenderedPaused = paused;
@@ -1709,8 +1767,30 @@ function clickFirst(...selectors) {
 
   // Real playback control for the site's own player.
   // Per action: (1) the media element itself, (2) the site's own buttons
+  function seekViaProgressBar(selectors, pct) {
+    const clamped = Math.max(0, Math.min(1, pct));
+    for (const sel of selectors) {
+      try {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (!rect || rect.width <= 0) continue;
+        const clientX = rect.left + clamped * rect.width;
+        const clientY = rect.top + rect.height / 2;
+        const opts = { bubbles: true, cancelable: true, view: window, clientX, clientY, button: 0, buttons: 1 };
+        el.dispatchEvent(new PointerEvent('pointerdown', opts));
+        el.dispatchEvent(new MouseEvent('mousedown', opts));
+        el.dispatchEvent(new PointerEvent('pointerup', { ...opts, buttons: 0 }));
+        el.dispatchEvent(new MouseEvent('mouseup', { ...opts, buttons: 0 }));
+        el.dispatchEvent(new MouseEvent('click', { ...opts, buttons: 0 }));
+        return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
   // (light DOM, then shadow DOM), (3) the player's keyboard shortcuts.
-  function handleMediaControl(action) {
+  function handleMediaControl(action, payload) {
     const media = getMediaElement();
     let done = false;
     if (action === 'toggle') {
@@ -1744,6 +1824,36 @@ function clickFirst(...selectors) {
           '.previous-button',
           '.ytp-prev-button'
         ) || sendPlayerKey('P', true);
+      }
+    } else if (action === 'seek') {
+      const targetMs = Number(payload && payload.positionMs);
+      if (Number.isFinite(targetMs) && targetMs >= 0) {
+        const timing = scrapePlaybackTiming(media);
+        const targetSec = targetMs / 1000;
+        const pct = timing.duration > 0 ? targetMs / timing.duration : 0;
+
+        if (media && Number.isFinite(media.currentTime)) {
+          // Account for any YouTube Music MSE timeline offset vs visible player bar
+          const mediaPosMs = media.currentTime * 1000;
+          const mseOffsetSec = (timing.duration > 0 && Math.abs(mediaPosMs - timing.position) > 2500)
+            ? (mediaPosMs - timing.position) / 1000
+            : 0;
+          const maxSec = Number.isFinite(media.duration) && media.duration > 0
+            ? Math.max(0, media.duration - 0.1)
+            : targetSec + mseOffsetSec;
+          media.currentTime = Math.max(0, Math.min(maxSec, targetSec + mseOffsetSec));
+          done = true;
+        } else if (timing.duration > 0) {
+          // Fallback for players without direct <video>/<audio> access (e.g. Spotify Web EME)
+          done = seekViaProgressBar([
+            '[data-testid="playback-progressbar"] [data-testid="progress-bar"]',
+            '[data-testid="playback-progressbar"]',
+            'ytmusic-player-bar #progress-bar #sliderBar',
+            'ytmusic-player-bar #progress-bar',
+            '.ytp-progress-bar'
+          ], pct);
+        }
+        setTimeout(() => updateState(true), 120);
       }
     }
     updateState(true);
@@ -1790,7 +1900,7 @@ function clickFirst(...selectors) {
     }
 
     if (message.type === 'MEDIA_CONTROL') {
-      const performed = handleMediaControl(message.action);
+      const performed = handleMediaControl(message.action, message);
       sendResponse({ ok: true, performed });
       return false;
     }

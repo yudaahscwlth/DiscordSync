@@ -6,7 +6,8 @@
  *   and guaranteed 1-to-1 line alignment (dt=t)
  */
 
-const CHUNK_SIZE = 20;
+const CHUNK_SIZE = 12;
+const MAX_ROMAJI_ENCODED_LEN = 1400;
 const TRANSLATE_CHUNK_SIZE = 25;
 
 const CJKK_REGEX = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\uac00-\ud7a3\u1100-\u11ff\u3130-\u318f]/;
@@ -202,65 +203,164 @@ export function detectSongLanguage(text) {
   return null;
 }
 
-/**
- * Fetch Romaji transliteration from Google Translate API for a given text.
- * @param {string} text - The input CJKK text
- * @param {string} lang - Source language code
- * @returns {Promise<string|null>} Romanized representation or null on failure
- */
-export async function fetchRomaji(text, lang = 'auto') {
-  if (!text || text.trim() === '') return '';
-
-  try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${lang}&tl=en&dt=rm&q=${encodeURIComponent(text)}`;
-    const response = await fetch(url, { headers: REQUEST_HEADERS });
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    const json = await response.json();
-    if (json && json[0]) {
-      return json[0]
-        .map(segment => (segment && segment[3]) ? segment[3] : '')
-        .join('')
-        .trim();
-    }
-    return null;
-  } catch (err) {
-    console.error('[RomajiTranslator] Error fetching Romaji:', err);
-    return null;
-  }
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 /**
- * Transliterate an array of { index, text } items in safe chunks.
+ * Fetch Romaji transliteration from Google Translate API for a given text.
+ * Retries transient network / rate-limit errors automatically.
+ * @param {string} text - The input CJKK text
+ * @param {string} lang - Source language code
+ * @param {number} retries - Number of retry attempts on transient failure
+ * @returns {Promise<string|null>} Romanized representation or null on failure
+ */
+export async function fetchRomaji(text, lang = 'auto', retries = 2) {
+  if (!text || text.trim() === '') return '';
+
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(lang)}&tl=en&dt=rm&q=${encodeURIComponent(text)}`;
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const response = await fetch(url, { headers: REQUEST_HEADERS });
+
+      if (!response.ok) {
+        if ((response.status === 429 || response.status >= 500) && attempt < retries) {
+          await sleep(250 * (attempt + 1));
+          continue;
+        }
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const json = await response.json();
+      if (json && Array.isArray(json[0])) {
+        const result = json[0]
+          .map(segment => (segment && typeof segment[3] === 'string') ? segment[3] : '')
+          .join('')
+          .trim();
+        if (result) return result;
+      }
+      return null;
+    } catch (err) {
+      if (attempt < retries) {
+        await sleep(250 * (attempt + 1));
+        continue;
+      }
+      console.error('[RomajiTranslator] Error fetching Romaji:', err);
+      return null;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Build URL-safe chunks bounded by both CHUNK_SIZE and MAX_ROMAJI_ENCODED_LEN
+ * so long CJK lines never hit GET URL limits.
+ */
+function buildRomajiChunks(uniqueLines) {
+  const chunks = [];
+  let current = [];
+  let currentEncodedLen = 0;
+
+  for (const line of uniqueLines) {
+    const clean = line.replace(/\r?\n/g, ' ').trim();
+    const encodedLen = encodeURIComponent(clean).length + 3; // +3 for %0A
+
+    if (
+      current.length > 0 &&
+      (current.length >= CHUNK_SIZE || currentEncodedLen + encodedLen > MAX_ROMAJI_ENCODED_LEN)
+    ) {
+      chunks.push(current);
+      current = [];
+      currentEncodedLen = 0;
+    }
+
+    current.push(clean);
+    currentEncodedLen += encodedLen;
+  }
+
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+
+  return chunks;
+}
+
+/**
+ * Transliterate a single chunk using newline separation, with guaranteed
+ * per-line fallback if the batch fails or line count mismatches.
+ */
+async function fetchRomajiChunk(linesChunk, lang) {
+  if (!linesChunk || linesChunk.length === 0) return [];
+
+  if (linesChunk.length === 1) {
+    const single = await fetchRomaji(linesChunk[0], lang);
+    return [single || ''];
+  }
+
+  const joined = linesChunk.join('\n');
+  const romajiResult = await fetchRomaji(joined, lang);
+
+  if (romajiResult) {
+    const parts = romajiResult.split(/\r?\n/).map(p => p.trim());
+    if (parts.length === linesChunk.length && parts.every(p => p.length > 0)) {
+      return parts;
+    }
+    console.warn(`[RomajiTranslator] Batch line mismatch (expected ${linesChunk.length}, got ${parts.length}); falling back per-line.`);
+  } else {
+    console.warn(`[RomajiTranslator] Batch chunk of ${linesChunk.length} lines failed; falling back per-line.`);
+  }
+
+  // Per-line fallback in small parallel batches of 4 to avoid rate limits
+  const results = new Array(linesChunk.length).fill('');
+  const concurrency = 4;
+  for (let i = 0; i < linesChunk.length; i += concurrency) {
+    const slice = linesChunk.slice(i, i + concurrency);
+    const out = await Promise.all(slice.map(line => fetchRomaji(line, lang, 1)));
+    for (let j = 0; j < out.length; j++) {
+      results[i + j] = out[j] ? out[j].trim() : '';
+    }
+  }
+  return results;
+}
+
+/**
+ * Transliterate an array of { index, text } items with deduplication,
+ * URL-safe newline batching, retries, and per-line fallback.
  */
 async function transliterateItemsInChunks(items, lang) {
   const translatedMap = new Map();
+  const uniqueList = [];
+  const uniqueSet = new Set();
 
-  for (let start = 0; start < items.length; start += CHUNK_SIZE) {
-    const chunk = items.slice(start, start + CHUNK_SIZE);
-    const sanitized = chunk.map(item => item.text.replace(/\|/g, ' '));
-    const joined = sanitized.join(' | ');
-
-    const romajiResult = await fetchRomaji(joined, lang);
-    if (!romajiResult) {
-      console.warn(`[RomajiTranslator] Chunk ${start}-${start + chunk.length} failed; keeping original script for chunk.`);
-      continue;
+  for (const item of items) {
+    const key = item.text.replace(/\r?\n/g, ' ').trim();
+    if (key && !uniqueSet.has(key)) {
+      uniqueSet.add(key);
+      uniqueList.push(key);
     }
+  }
 
-    const parts = romajiResult.split(/\s*\|\s*/);
-    if (parts.length !== chunk.length) {
-      console.warn(`[RomajiTranslator] Chunk line mismatch (expected ${chunk.length}, got ${parts.length}); keeping original script for chunk.`);
-      continue;
-    }
+  if (uniqueList.length === 0) return translatedMap;
 
+  const romajiCache = new Map();
+  const chunks = buildRomajiChunks(uniqueList);
+
+  for (const chunk of chunks) {
+    const romanizedChunk = await fetchRomajiChunk(chunk, lang);
     for (let j = 0; j < chunk.length; j++) {
-      const cleaned = parts[j].trim();
-      if (cleaned) {
-        translatedMap.set(chunk[j].index, cleaned);
+      if (romanizedChunk[j]) {
+        romajiCache.set(chunk[j], romanizedChunk[j]);
       }
+    }
+  }
+
+  for (const item of items) {
+    const key = item.text.replace(/\r?\n/g, ' ').trim();
+    const romanized = romajiCache.get(key);
+    if (romanized) {
+      translatedMap.set(item.index, romanized);
     }
   }
 

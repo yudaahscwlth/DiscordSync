@@ -201,9 +201,12 @@ body.panel-mode .transport-btn.play-btn:hover:not(:disabled) {
   box-shadow: 0 10px 22px rgba(0, 0, 0, 0.35);
 }
 
-/* Progress track (mockup .prog); the fill stays solid brick red. */
+/* Progress wave unplayed track in dark glass panel mode */
 body.panel-mode .progress-track {
-  background: rgba(255, 255, 255, 0.22);
+  background: transparent;
+}
+body.panel-mode .progress-wave-base {
+  stroke: rgba(255, 255, 255, 0.28);
 }
 
 /* Hover states that hard-code dark colours in the light theme. */
@@ -1608,26 +1611,68 @@ input:checked + .switch-slider::before {
   gap: 13px;
 }
 
-/* Progress bar — SOLID brick red, single flat colour. No gradient, no purple. */
+/* Progress bar — Premium animated interactive wave with unclipped red glow & riding knob */
 .progress-track {
-  height: 5px;
-  background: rgba(20, 20, 20, 0.12);
-  border-radius: 999px;
-  overflow: hidden;
+  position: relative;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  background: transparent;
+  overflow: visible;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
 }
-.progress-fill {
-  height: 100%;
-  width: 0%;
-  background: #d93a2b;
-  border-radius: 999px;
-  transition: width 0.3s linear;
+.progress-track.is-disabled {
+  cursor: default;
+}
+.progress-track.is-scrubbing {
+  cursor: grabbing;
+}
+.progress-wave-svg {
+  display: block;
+  width: calc(100% + 20px);
+  height: auto;
+  aspect-ratio: 380 / 42;
+  margin: -10px -10px;
+  overflow: visible;
+  pointer-events: none;
+}
+.progress-wave-base {
+  fill: none;
+  stroke: rgba(20, 20, 20, 0.2);
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.progress-wave-played {
+  fill: none;
+  stroke: #d93a2b;
+  stroke-width: 3.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.progress-wave-knob {
+  fill: #ffffff;
+  stroke: #d93a2b;
+  stroke-width: 2.5;
+  filter: drop-shadow(0 1px 3px rgba(20, 20, 20, 0.22));
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.14s ease;
+}
+.progress-track:not(.is-disabled):hover .progress-wave-knob {
+  transform: scale(1.14);
+}
+.progress-track.is-scrubbing .progress-wave-knob {
+  transform: scale(1.24);
 }
 .progress-times {
   display: flex;
   justify-content: space-between;
   font-size: 11px;
   color: var(--text-muted);
-  margin-top: 5px;
+  margin-top: 4px;
 }
 /* Lyrics: no header/badge box — prev / big active / next, centred */
 .lyrics-scroll-container {

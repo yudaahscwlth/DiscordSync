@@ -25,3 +25,4 @@
 *.bak-v32
 *.bak-v33
 *.bak-v34
+node_modules/
