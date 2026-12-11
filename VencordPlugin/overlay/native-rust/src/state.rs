@@ -3,15 +3,18 @@
 
 use std::time::Instant;
 
+// Default size & corner radius match the floating panel's lyrics card (`.ls-card[data-part="lyrics"]`):
+// width 420px, height ~172px (2-line active / bilingual card), border-radius 18px.
 pub const DEFAULT_WIDTH_DIP: f64 = 420.0;
-pub const DEFAULT_HEIGHT_DIP: f64 = 152.0;
+pub const DEFAULT_HEIGHT_DIP: f64 = 172.0;
+pub const CORNER_RADIUS_DIP: f32 = 18.0;
 pub const MIN_WIDTH_DIP: f64 = 220.0;
 pub const MIN_HEIGHT_DIP: f64 = 68.0;
 pub const MAX_WIDTH_DIP: f64 = 1280.0;
 pub const MAX_HEIGHT_DIP: f64 = 640.0;
 
 pub const CLOSE_BTN_SIZE_DIP: f32 = 22.0;
-pub const CLOSE_BTN_MARGIN_DIP: f32 = 9.0;
+pub const CLOSE_BTN_MARGIN_DIP: f32 = 10.0;
 
 pub const LYRIC_ANIM_DURATION_MS: f32 = 220.0;
 pub const CLOSE_FADE_IN_MS: f32 = 140.0;
@@ -267,10 +270,10 @@ impl OverlayState {
         let h = height_dip.max(1.0);
 
         let active_font_size = (w * 0.043).min(h * 0.12).clamp(14.0, 26.0);
-        let sub_font_size = (w * 0.029).min(h * 0.082).clamp(11.0, 15.0);
-        let trans_font_size = (w * 0.031).min(h * 0.092).clamp(11.0, 16.0);
+        let sub_font_size = (w * 0.0286).min(h * 0.082).clamp(11.0, 15.0);
+        let trans_font_size = (w * 0.0275).min(h * 0.085).clamp(11.0, 16.0);
 
-        let active_line_height = (active_font_size * 1.44).round();
+        let active_line_height = (active_font_size * 1.45).round();
         let trans_line_height = (trans_font_size * 1.4).round();
 
         let has_trans = !self.trans_text.is_empty();
@@ -312,10 +315,10 @@ impl OverlayState {
                 sub_font_size,
                 trans_font_size,
                 trans_line_height,
-                margin_left: 24.0,
-                margin_top: 14.0,
-                margin_right: 24.0,
-                margin_bottom: 14.0,
+                margin_left: 28.0,
+                margin_top: 20.0,
+                margin_right: 28.0,
+                margin_bottom: 20.0,
                 show_prev: self.has_prev_value || !self.muted,
                 show_trans: has_trans,
                 show_next: self.has_next_value || !self.muted,

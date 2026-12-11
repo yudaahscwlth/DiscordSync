@@ -41,11 +41,11 @@ pub fn parse(input: &str) -> Result<JsonValue, String> {
     Ok(value)
 }
 
-/// Serializes window bounds in the exact C#-compatible format:
-/// `{"Left":1472,"Top":860,"Width":420,"Height":152}`
+/// Serializes window bounds (Version 2 uses the floating-panel-matched 420x172 default):
+/// `{"Left":1472,"Top":860,"Width":420,"Height":172,"Version":2}`
 pub fn format_bounds_json(left: f64, top: f64, width: f64, height: f64) -> String {
     format!(
-        "{{\"Left\":{},\"Top\":{},\"Width\":{},\"Height\":{}}}",
+        "{{\"Left\":{},\"Top\":{},\"Width\":{},\"Height\":{},\"Version\":2}}",
         left.round() as i32,
         top.round() as i32,
         width.round() as i32,

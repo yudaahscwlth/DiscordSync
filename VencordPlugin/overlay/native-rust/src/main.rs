@@ -7,7 +7,7 @@ mod renderer;
 mod state;
 mod window;
 
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_SINGLETHREADED};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -36,7 +36,7 @@ fn main() {
     unsafe {
         // Opt into Per-Monitor DPI Awareness V2 before creating any window or querying display metrics.
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let ro_ok = RoInitialize(RO_INIT_SINGLETHREADED).is_ok();
 
         let hwnd = match window::WindowApp::create(preview_mode) {
             Ok(h) => h,
@@ -44,8 +44,8 @@ fn main() {
                 if !preview_mode {
                     protocol::send_closed_once();
                 }
-                if com_ok {
-                    CoUninitialize();
+                if ro_ok {
+                    RoUninitialize();
                 }
                 return;
             }
@@ -65,8 +65,8 @@ fn main() {
             protocol::send_closed_once();
         }
 
-        if com_ok {
-            CoUninitialize();
+        if ro_ok {
+            RoUninitialize();
         }
     }
 }

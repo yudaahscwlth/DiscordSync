@@ -124,14 +124,23 @@ pub fn load_saved_bounds_dip() -> WindowBoundsDip {
         return result;
     };
 
-    if let Some(w) = obj.get("Width").and_then(|v| v.as_f64()) {
-        if (MIN_WIDTH_DIP..=MAX_WIDTH_DIP).contains(&w) {
-            result.width = w;
+    let version = obj
+        .get("Version")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+
+    // Migrate legacy v1 bounds (old 420x152 size) once to the new floating-panel-matched
+    // default size (420x172), while preserving the user's saved Left/Top position.
+    if version >= 2.0 {
+        if let Some(w) = obj.get("Width").and_then(|v| v.as_f64()) {
+            if (MIN_WIDTH_DIP..=MAX_WIDTH_DIP).contains(&w) {
+                result.width = w;
+            }
         }
-    }
-    if let Some(h) = obj.get("Height").and_then(|v| v.as_f64()) {
-        if (MIN_HEIGHT_DIP..=MAX_HEIGHT_DIP).contains(&h) {
-            result.height = h;
+        if let Some(h) = obj.get("Height").and_then(|v| v.as_f64()) {
+            if (MIN_HEIGHT_DIP..=MAX_HEIGHT_DIP).contains(&h) {
+                result.height = h;
+            }
         }
     }
 

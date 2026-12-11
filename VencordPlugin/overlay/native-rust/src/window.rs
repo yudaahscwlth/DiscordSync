@@ -9,7 +9,7 @@ use windows::core::{s, w, Result, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE,
-    DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_DONOTROUND, DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, ScreenToClient, HBRUSH, PAINTSTRUCT,
@@ -27,12 +27,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, PostQuitMessage,
     RegisterClassExW, SendMessageW, SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, TranslateMessage, CS_DBLCLKS, CW_USEDEFAULT, GWLP_USERDATA, HCURSOR, HTCLIENT,
-    HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, MSG,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY,
-    WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
+    IDC_SIZEWE, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSEXW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::bounds::{
@@ -42,8 +42,9 @@ use crate::bounds::{
 use crate::protocol::{self, WM_APP_CLOSE, WM_APP_LYRIC};
 use crate::renderer::OverlayRenderer;
 use crate::state::{
-    IncomingLyric, OverlayState, CLOSE_BTN_MARGIN_DIP, CLOSE_BTN_SIZE_DIP, DEFAULT_HEIGHT_DIP,
-    DEFAULT_WIDTH_DIP, MAX_HEIGHT_DIP, MAX_WIDTH_DIP, MIN_HEIGHT_DIP, MIN_WIDTH_DIP,
+    IncomingLyric, OverlayState, CLOSE_BTN_MARGIN_DIP, CLOSE_BTN_SIZE_DIP, CORNER_RADIUS_DIP,
+    DEFAULT_HEIGHT_DIP, DEFAULT_WIDTH_DIP, MAX_HEIGHT_DIP, MAX_WIDTH_DIP, MIN_HEIGHT_DIP,
+    MIN_WIDTH_DIP,
 };
 
 const WINDOW_CLASS_NAME: PCWSTR = w!("VireoLyricsOverlayClass");
@@ -61,12 +62,13 @@ const DRAG_SAVE_DEBOUNCE_MS: u128 = 250;
 const CLOSE_TOOLTIP_ID: usize = 1;
 
 const EDGE_HIT_DIP: f32 = 7.0;
-const CORNER_HIT_DIP: f32 = 12.0;
+const CORNER_HIT_DIP: f32 = 18.0;
 
-// Undocumented user32 SetWindowCompositionAttribute structures (§5.1).
-// Strictly uses ACCENT_ENABLE_BLURBEHIND (3) — never acrylic or transient-window backdrop.
+// ACCENT_ENABLE_HOSTBACKDROP (5) exposes the live desktop behind this Win32 HWND to
+// Windows.UI.Composition's CreateHostBackdropBrush() without painting any rectangular blur
+// or shadow of its own — our 18px CompositionGeometricClip controls the exact blurred shape.
 const WCA_ACCENT_POLICY: i32 = 19;
-const ACCENT_ENABLE_BLURBEHIND: i32 = 3;
+const ACCENT_ENABLE_HOSTBACKDROP: i32 = 5;
 
 #[repr(C)]
 struct AccentPolicy {
@@ -278,7 +280,7 @@ impl WindowApp {
             let ch = (client_rc.bottom - client_rc.top).max(1) as u32;
 
             apply_dwm_attributes(hwnd);
-            enable_pure_blur_behind(hwnd);
+            enable_host_backdrop(hwnd);
 
             let state = OverlayState::new(preview_mode);
 
@@ -334,8 +336,7 @@ impl WindowApp {
             app.render();
 
             let _ = ShowWindow(app.hwnd, SW_SHOW);
-            // Re-apply pure blur-behind after ShowWindow (matches WPF Loaded event).
-            enable_pure_blur_behind(app.hwnd);
+            enable_host_backdrop(app.hwnd);
         }
     }
 
@@ -359,6 +360,33 @@ impl WindowApp {
 
     fn height_dip(&self) -> f32 {
         (self.client_h_px as f32) / (dip_scale(self.dpi) as f32)
+    }
+
+    fn is_inside_rounded_card_px(&self, x_px: i32, y_px: i32) -> bool {
+        let scale = dip_scale(self.dpi) as f32;
+        let x = (x_px as f32) / scale;
+        let y = (y_px as f32) / scale;
+        let w = self.width_dip();
+        let h = self.height_dip();
+        if x < 0.0 || y < 0.0 || x > w || y > h {
+            return false;
+        }
+        let r = CORNER_RADIUS_DIP.min(w * 0.5).min(h * 0.5);
+        let dx = if x < r {
+            r - x
+        } else if x > w - r {
+            x - (w - r)
+        } else {
+            0.0
+        };
+        let dy = if y < r {
+            r - y
+        } else if y > h - r {
+            y - (h - r)
+        } else {
+            0.0
+        };
+        dx * dx + dy * dy <= r * r
     }
 
     fn hit_test_client_px(&self, x_px: i32, y_px: i32) -> HitZone {
@@ -507,6 +535,19 @@ impl WindowApp {
         unsafe {
             match msg {
                 WM_ERASEBKGND => LRESULT(1),
+
+                WM_NCHITTEST => {
+                    let mut pt = POINT {
+                        x: (lparam.0 & 0xFFFF) as i16 as i32,
+                        y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+                    };
+                    if ScreenToClient(self.hwnd, &mut pt).as_bool()
+                        && !self.is_inside_rounded_card_px(pt.x, pt.y)
+                    {
+                        return LRESULT(HTTRANSPARENT as isize);
+                    }
+                    LRESULT(HTCLIENT as isize)
+                }
 
                 WM_PAINT => {
                     let mut ps = PAINTSTRUCT::default();
@@ -960,7 +1001,9 @@ unsafe fn create_close_tooltip(
 }
 
 unsafe fn apply_dwm_attributes(hwnd: HWND) {
-    let corner: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
+    // Disable Win11's built-in 8px corner rounding & frame border so our 18px
+    // Windows.UI.Composition geometric clip defines the exact shape with zero corner shadow.
+    let corner: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND;
     let _ = DwmSetWindowAttribute(
         hwnd,
         DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -977,7 +1020,7 @@ unsafe fn apply_dwm_attributes(hwnd: HWND) {
     );
 }
 
-unsafe fn enable_pure_blur_behind(hwnd: HWND) {
+unsafe fn enable_host_backdrop(hwnd: HWND) {
     let Ok(user32) = GetModuleHandleW(w!("user32.dll")) else {
         return;
     };
@@ -987,7 +1030,7 @@ unsafe fn enable_pure_blur_behind(hwnd: HWND) {
     let set_wca: SetWindowCompositionAttributeFn = core::mem::transmute(proc_addr);
 
     let mut accent = AccentPolicy {
-        accent_state: ACCENT_ENABLE_BLURBEHIND,
+        accent_state: ACCENT_ENABLE_HOSTBACKDROP,
         accent_flags: 0,
         gradient_color: 0,
         animation_id: 0,

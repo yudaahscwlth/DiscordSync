@@ -2,21 +2,32 @@
 //! Renders the frosted-glass surface, bundled Inter typography, active-line drop shadow,
 //! bilingual translation divider, and hover-only close button at native Per-Monitor DPI.
 
-use std::mem::ManuallyDrop;
+use std::mem::{size_of, ManuallyDrop};
 use std::path::PathBuf;
 
-use windows::core::{w, IUnknown, Interface, Result, HRESULT, PCWSTR};
-use windows::Foundation::Numerics::Matrix3x2;
-use windows::Win32::Foundation::{BOOL, FALSE, HMODULE, HWND};
+use windows::core::{implement, w, GUID, HSTRING, IUnknown, Interface, Result, HRESULT, PCWSTR};
+use windows::Foundation::Numerics::{Matrix3x2, Vector2};
+use windows::Foundation::{IPropertyValue, PropertyValue};
+use windows::Graphics::Effects::{
+    IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl,
+};
+use windows::System::DispatcherQueueController;
+use windows::UI::Composition::Desktop::DesktopWindowTarget;
+use windows::UI::Composition::{
+    CompositionBrush, CompositionEffectSourceParameter, CompositionRoundedRectangleGeometry,
+    CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
+};
+use windows::Win32::Foundation::{BOOL, E_INVALIDARG, E_NOTIMPL, FALSE, HMODULE, HWND};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_COMPOSITE_MODE_SOURCE_OVER,
     D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    CLSID_D2D1Shadow, D2D1CreateFactory, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext,
-    ID2D1Effect, ID2D1Factory1, ID2D1Image, ID2D1LinearGradientBrush, ID2D1RenderTarget,
-    ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+    CLSID_D2D1GaussianBlur, CLSID_D2D1Saturation, CLSID_D2D1Shadow, D2D1CreateFactory,
+    ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, ID2D1Effect, ID2D1Factory1, ID2D1Image,
+    ID2D1LinearGradientBrush, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET,
+    D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_INTERPOLATION_MODE_LINEAR,
     D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
@@ -31,9 +42,6 @@ use windows::Win32::Graphics::Direct3D::{
 };
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
-};
-use windows::Win32::Graphics::DirectComposition::{
-    DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFactory5, IDWriteFontCollection,
@@ -55,8 +63,15 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
     DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
+use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
+use windows::Win32::System::WinRT::Graphics::Direct2D::{
+    IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING,
+};
+use windows::Win32::System::WinRT::{
+    CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
+};
 
-use crate::state::{OverlayState, CLOSE_BTN_MARGIN_DIP, CLOSE_BTN_SIZE_DIP};
+use crate::state::{OverlayState, CLOSE_BTN_MARGIN_DIP, CLOSE_BTN_SIZE_DIP, CORNER_RADIUS_DIP};
 
 const D2DERR_RECREATE_TARGET: HRESULT = HRESULT(0x8899_000C_u32 as i32);
 const DXGI_ERROR_DEVICE_REMOVED: HRESULT = HRESULT(0x887A_0005_u32 as i32);
@@ -274,15 +289,150 @@ impl FontResources {
     }
 }
 
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct GaussianBlurEffectDesc {
+    source: IGraphicsEffectSource,
+    std_dev: f32,
+}
+
+impl IGraphicsEffectSource_Impl for GaussianBlurEffectDesc_Impl {}
+
+impl IGraphicsEffect_Impl for GaussianBlurEffectDesc_Impl {
+    fn Name(&self) -> Result<HSTRING> {
+        Ok(HSTRING::from("GaussianBlur"))
+    }
+    fn SetName(&self, _name: &HSTRING) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl IGraphicsEffectD2D1Interop_Impl for GaussianBlurEffectDesc_Impl {
+    fn GetEffectId(&self) -> Result<GUID> {
+        Ok(CLSID_D2D1GaussianBlur)
+    }
+    fn GetNamedPropertyMapping(
+        &self,
+        _name: &PCWSTR,
+        _index: *mut u32,
+        _mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
+    ) -> Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+    fn GetPropertyCount(&self) -> Result<u32> {
+        Ok(3)
+    }
+    fn GetProperty(&self, index: u32) -> Result<IPropertyValue> {
+        match index {
+            // D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION
+            0 => PropertyValue::CreateSingle(self.std_dev)?.cast(),
+            // D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION = BALANCED (1)
+            1 => PropertyValue::CreateUInt32(1)?.cast(),
+            // D2D1_GAUSSIANBLUR_PROP_BORDER_MODE = HARD (1) to prevent edge vignette bleed
+            2 => PropertyValue::CreateUInt32(1)?.cast(),
+            _ => Err(E_INVALIDARG.into()),
+        }
+    }
+    fn GetSource(&self, index: u32) -> Result<IGraphicsEffectSource> {
+        if index == 0 {
+            Ok(self.source.clone())
+        } else {
+            Err(E_INVALIDARG.into())
+        }
+    }
+    fn GetSourceCount(&self) -> Result<u32> {
+        Ok(1)
+    }
+}
+
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct SaturationEffectDesc {
+    source: IGraphicsEffectSource,
+    saturation: f32,
+}
+
+impl IGraphicsEffectSource_Impl for SaturationEffectDesc_Impl {}
+
+impl IGraphicsEffect_Impl for SaturationEffectDesc_Impl {
+    fn Name(&self) -> Result<HSTRING> {
+        Ok(HSTRING::from("Saturation"))
+    }
+    fn SetName(&self, _name: &HSTRING) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl IGraphicsEffectD2D1Interop_Impl for SaturationEffectDesc_Impl {
+    fn GetEffectId(&self) -> Result<GUID> {
+        Ok(CLSID_D2D1Saturation)
+    }
+    fn GetNamedPropertyMapping(
+        &self,
+        _name: &PCWSTR,
+        _index: *mut u32,
+        _mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
+    ) -> Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+    fn GetPropertyCount(&self) -> Result<u32> {
+        Ok(1)
+    }
+    fn GetProperty(&self, index: u32) -> Result<IPropertyValue> {
+        match index {
+            // D2D1_SATURATION_PROP_SATURATION (1.6 = CSS saturate(160%))
+            0 => PropertyValue::CreateSingle(self.saturation)?.cast(),
+            _ => Err(E_INVALIDARG.into()),
+        }
+    }
+    fn GetSource(&self, index: u32) -> Result<IGraphicsEffectSource> {
+        if index == 0 {
+            Ok(self.source.clone())
+        } else {
+            Err(E_INVALIDARG.into())
+        }
+    }
+    fn GetSourceCount(&self) -> Result<u32> {
+        Ok(1)
+    }
+}
+
+fn create_backdrop_blur_brush(compositor: &Compositor, dpi: u32) -> Result<CompositionBrush> {
+    let scale = (dpi.max(48) as f32) / 96.0;
+    let source_param = CompositionEffectSourceParameter::Create(&HSTRING::from("backdrop"))?;
+    let source_iface: IGraphicsEffectSource = source_param.cast()?;
+
+    // Match floating panel CSS `backdrop-filter: blur(24px) saturate(160%)`
+    let blur_effect: IGraphicsEffectSource = GaussianBlurEffectDesc {
+        source: source_iface,
+        std_dev: 20.0 * scale,
+    }
+    .into();
+
+    let sat_effect: IGraphicsEffect = SaturationEffectDesc {
+        source: blur_effect,
+        saturation: 1.6,
+    }
+    .into();
+
+    let factory = compositor.CreateEffectFactory(&sat_effect)?;
+    let effect_brush = factory.CreateBrush()?;
+    let host_backdrop = compositor.CreateHostBackdropBrush()?;
+    effect_brush.SetSourceParameter(&HSTRING::from("backdrop"), &host_backdrop)?;
+    effect_brush.cast()
+}
+
 struct DeviceResources {
     _d3d_device: ID3D11Device,
     swap_chain: IDXGISwapChain1,
     _d2d_factory: ID2D1Factory1,
     _d2d_device: ID2D1Device,
     d2d_context: ID2D1DeviceContext,
-    _dcomp_device: IDCompositionDevice,
-    _dcomp_target: IDCompositionTarget,
-    _dcomp_visual: IDCompositionVisual,
+    _dispatcher_queue: Option<DispatcherQueueController>,
+    compositor: Compositor,
+    _desktop_target: DesktopWindowTarget,
+    root_visual: ContainerVisual,
+    backdrop_visual: SpriteVisual,
+    backdrop_clip_geom: CompositionRoundedRectangleGeometry,
+    content_visual: SpriteVisual,
     target_bitmap: Option<ID2D1Bitmap1>,
     shadow_bitmap: Option<ID2D1Bitmap1>,
     shadow_effect: Option<ID2D1Effect>,
@@ -337,13 +487,55 @@ impl DeviceResources {
             d2d_context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             d2d_context.SetDpi(dpi as f32, dpi as f32);
 
-            let dcomp_device: IDCompositionDevice = DCompositionCreateDevice(&dxgi_device)?;
-            let dcomp_target = dcomp_device.CreateTargetForHwnd(hwnd, true)?;
-            let dcomp_visual = dcomp_device.CreateVisual()?;
+            // Windows.UI.Composition requires a DispatcherQueue on the current thread.
+            let dq_opts = DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_NONE,
+            };
+            let dispatcher_queue = CreateDispatcherQueueController(dq_opts).ok();
+
+            let compositor = Compositor::new()?;
+            let desktop_interop: ICompositorDesktopInterop = compositor.cast()?;
+            let desktop_target = desktop_interop.CreateDesktopWindowTarget(hwnd, true)?;
+
+            let size_vec = Vector2 {
+                X: width_px as f32,
+                Y: height_px as f32,
+            };
+            let scale = (dpi.max(48) as f32) / 96.0;
+            let r_px = (CORNER_RADIUS_DIP * scale).min((width_px.min(height_px) as f32) * 0.5);
+
+            let root_visual = compositor.CreateContainerVisual()?;
+            root_visual.SetSize(size_vec)?;
+
+            // Layer 1: Anti-aliased 18px rounded HostBackdropBrush blur + saturate (zero corner shadow/leak).
+            let backdrop_visual = compositor.CreateSpriteVisual()?;
+            backdrop_visual.SetSize(size_vec)?;
+            if let Ok(blur_brush) = create_backdrop_blur_brush(&compositor, dpi) {
+                backdrop_visual.SetBrush(&blur_brush)?;
+            }
+            let backdrop_clip_geom = compositor.CreateRoundedRectangleGeometry()?;
+            backdrop_clip_geom.SetSize(size_vec)?;
+            backdrop_clip_geom.SetCornerRadius(Vector2 { X: r_px, Y: r_px })?;
+            let backdrop_clip = compositor.CreateGeometricClipWithGeometry(&backdrop_clip_geom)?;
+            backdrop_visual.SetClip(&backdrop_clip)?;
+
+            // Layer 2: D2D swapchain surface (glass fill, 18px gradient border, lyrics, close button).
+            let comp_interop: ICompositorInterop = compositor.cast()?;
             let sc_unk: IUnknown = swap_chain.cast()?;
-            dcomp_visual.SetContent(&sc_unk)?;
-            dcomp_target.SetRoot(&dcomp_visual)?;
-            dcomp_device.Commit()?;
+            let surface = comp_interop.CreateCompositionSurfaceForSwapChain(&sc_unk)?;
+            let surface_brush = compositor.CreateSurfaceBrushWithSurface(&surface)?;
+            surface_brush.SetStretch(CompositionStretch::Fill)?;
+
+            let content_visual = compositor.CreateSpriteVisual()?;
+            content_visual.SetSize(size_vec)?;
+            content_visual.SetBrush(&surface_brush)?;
+
+            let children = root_visual.Children()?;
+            children.InsertAtTop(&backdrop_visual)?;
+            children.InsertAtTop(&content_visual)?;
+            desktop_target.SetRoot(&root_visual)?;
 
             let solid_brush = d2d_context.CreateSolidColorBrush(&argb(0xFF, 0xFF, 0xFF, 0xFF), None)?;
             let shadow_effect = Self::create_shadow_effect(&d2d_context).ok();
@@ -355,9 +547,13 @@ impl DeviceResources {
                 _d2d_factory: d2d_factory,
                 _d2d_device: d2d_device,
                 d2d_context,
-                _dcomp_device: dcomp_device,
-                _dcomp_target: dcomp_target,
-                _dcomp_visual: dcomp_visual,
+                _dispatcher_queue: dispatcher_queue,
+                compositor,
+                _desktop_target: desktop_target,
+                root_visual,
+                backdrop_visual,
+                backdrop_clip_geom,
+                content_visual,
                 target_bitmap: None,
                 shadow_bitmap: None,
                 shadow_effect,
@@ -508,6 +704,7 @@ impl DeviceResources {
             return Ok(());
         }
 
+        let dpi_changed = dpi != self.dpi;
         self.width_px = width_px;
         self.height_px = height_px;
         self.dpi = dpi;
@@ -523,6 +720,25 @@ impl DeviceResources {
             DXGI_FORMAT_UNKNOWN,
             DXGI_SWAP_CHAIN_FLAG(0),
         )?;
+
+        let size_vec = Vector2 {
+            X: width_px as f32,
+            Y: height_px as f32,
+        };
+        let scale = (dpi.max(48) as f32) / 96.0;
+        let r_px = (CORNER_RADIUS_DIP * scale).min((width_px.min(height_px) as f32) * 0.5);
+        let _ = self.root_visual.SetSize(size_vec);
+        let _ = self.backdrop_visual.SetSize(size_vec);
+        let _ = self.content_visual.SetSize(size_vec);
+        let _ = self.backdrop_clip_geom.SetSize(size_vec);
+        let _ = self
+            .backdrop_clip_geom
+            .SetCornerRadius(Vector2 { X: r_px, Y: r_px });
+        if dpi_changed {
+            if let Ok(blur_brush) = create_backdrop_blur_brush(&self.compositor, dpi) {
+                let _ = self.backdrop_visual.SetBrush(&blur_brush);
+            }
+        }
 
         self.d2d_context.SetDpi(dpi as f32, dpi as f32);
         self.bind_back_buffer()?;
@@ -776,7 +992,11 @@ impl OverlayRenderer {
             dev.d2d_context.SetTransform(&IDENTITY);
             dev.d2d_context.Clear(Some(&TRANSPARENT));
 
-            // 1. Frosted-glass surface fill + 1px gradient border (§5.2).
+            // 1. Frosted-glass surface fill + 1px gradient border matching floating panel (18px radius).
+            let radius = (CORNER_RADIUS_DIP - 0.5)
+                .min((w - 1.0) * 0.5)
+                .min((h - 1.0) * 0.5)
+                .max(0.0);
             let glass_rr = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
                     left: 0.5,
@@ -784,14 +1004,14 @@ impl OverlayRenderer {
                     right: (w - 0.5).max(0.5),
                     bottom: (h - 0.5).max(0.5),
                 },
-                radiusX: 7.5,
-                radiusY: 7.5,
+                radiusX: radius,
+                radiusY: radius,
             };
 
             let bg_stops = [
                 D2D1_GRADIENT_STOP {
                     position: 0.0,
-                    color: argb(0x2A, 0xFF, 0xFF, 0xFF),
+                    color: argb(0x24, 0xFF, 0xFF, 0xFF),
                 },
                 D2D1_GRADIENT_STOP {
                     position: 1.0,
@@ -823,10 +1043,11 @@ impl OverlayRenderer {
             dev.d2d_context
                 .DrawRoundedRectangle(&glass_rr, &border_brush, 1.0, None);
 
-            // 2. Top inner specular highlight: [13, 1, w - 13, 2] (§5.2).
-            if w > 28.0 {
-                let hl_left = 13.0;
-                let hl_right = w - 13.0;
+            // 2. Top inner specular highlight along flat top edge inside the 18px corners.
+            let hl_inset = CORNER_RADIUS_DIP.max(13.0);
+            if w > hl_inset * 2.0 + 4.0 {
+                let hl_left = hl_inset;
+                let hl_right = w - hl_inset;
                 let hl_rect = D2D_RECT_F {
                     left: hl_left,
                     top: 1.0,
