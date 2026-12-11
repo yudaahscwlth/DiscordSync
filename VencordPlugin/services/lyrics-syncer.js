@@ -133,16 +133,6 @@ export default class LyricsSyncer extends EventEmitter {
   }
 
   /**
-   * Get current line index
-   */
-  getCurrentIndex() {
-    if (this._isSynced) {
-      return this._currentIndex;
-    }
-    return this._plainIndex;
-  }
-
-  /**
    * Compute the lyric line at a given position without starting the playback timer
    * @param {number} positionMs - Playback position in milliseconds
    */

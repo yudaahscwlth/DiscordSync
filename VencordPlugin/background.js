@@ -96,9 +96,6 @@ let inFlightSongKey = null;
 // Serialize PLAYER_STATE handling so concurrent heartbeats can't race each other
 let playerQueue = Promise.resolve();
 
-// Serialize log writes so concurrent events don't overwrite log history
-let logQueue = Promise.resolve();
-
 function songKey(song) {
   return song && song.title ? `${song.title}\u0000${song.artist || ""}` : "";
 }
@@ -109,6 +106,7 @@ function songKey(song) {
 const NATIVE_OVERLAY_HOST = "com.vireo.lyrics_overlay";
 let nativeOverlayPort = null;
 let nativeOverlayOpen = false;
+let lastNativeOverlayPayload = null;
 
 function buildNativeOverlayPayload(song, lyricsState, activeLyric) {
   if (!song || !song.title) {
@@ -214,7 +212,7 @@ function buildNativeOverlayPayload(song, lyricsState, activeLyric) {
   };
 }
 
-async function pushStateToNativeOverlay() {
+async function pushStateToNativeOverlay(force = false) {
   if (!nativeOverlayPort || !nativeOverlayOpen) return;
   try {
     const data = await chrome.storage.local.get([
@@ -228,6 +226,9 @@ async function pushStateToNativeOverlay() {
       data.lyricsState,
       data.activeLyric,
     );
+    const sig = JSON.stringify(payload);
+    if (!force && sig === lastNativeOverlayPayload) return;
+    lastNativeOverlayPayload = sig;
     nativeOverlayPort.postMessage(payload);
   } catch (_) {}
 }
@@ -236,6 +237,7 @@ function closeNativeOverlay() {
   const port = nativeOverlayPort;
   nativeOverlayPort = null;
   nativeOverlayOpen = false;
+  lastNativeOverlayPayload = null;
   if (port) {
     try {
       port.postMessage({ type: "close" });
@@ -251,7 +253,7 @@ function closeNativeOverlay() {
 
 function openNativeOverlay() {
   if (nativeOverlayPort && nativeOverlayOpen) {
-    pushStateToNativeOverlay();
+    pushStateToNativeOverlay(true);
     return Promise.resolve({ success: true, active: true, mode: "native" });
   }
 
@@ -274,11 +276,12 @@ function openNativeOverlay() {
     try {
       const port = chrome.runtime.connectNative(NATIVE_OVERLAY_HOST);
       nativeOverlayPort = port;
+      lastNativeOverlayPayload = null;
 
       const readyTimer = setTimeout(() => {
         if (nativeOverlayPort === port && !settled) {
           nativeOverlayOpen = true;
-          pushStateToNativeOverlay();
+          pushStateToNativeOverlay(true);
           chrome.runtime
             .sendMessage({ type: "PIP_STATE_CHANGED", active: true })
             .catch(() => {});
@@ -291,7 +294,7 @@ function openNativeOverlay() {
         if (msg.type === "ready") {
           clearTimeout(readyTimer);
           nativeOverlayOpen = true;
-          pushStateToNativeOverlay();
+          pushStateToNativeOverlay(true);
           chrome.runtime
             .sendMessage({ type: "PIP_STATE_CHANGED", active: true })
             .catch(() => {});
@@ -301,6 +304,7 @@ function openNativeOverlay() {
           if (nativeOverlayPort === port) {
             nativeOverlayPort = null;
             nativeOverlayOpen = false;
+            lastNativeOverlayPayload = null;
             chrome.runtime
               .sendMessage({ type: "PIP_STATE_CHANGED", active: false })
               .catch(() => {});
@@ -315,6 +319,7 @@ function openNativeOverlay() {
         if (nativeOverlayPort === port) {
           nativeOverlayPort = null;
           nativeOverlayOpen = false;
+          lastNativeOverlayPayload = null;
         }
         if (!settled) {
           finish({
@@ -331,6 +336,7 @@ function openNativeOverlay() {
     } catch (err) {
       nativeOverlayPort = null;
       nativeOverlayOpen = false;
+      lastNativeOverlayPayload = null;
       finish({
         success: false,
         unavailable: true,
@@ -343,13 +349,20 @@ function openNativeOverlay() {
 // Keep VireoOverlay.exe synced automatically whenever song, lyrics, or active line updates
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local" || !nativeOverlayOpen) return;
-  if (
-    "activeLyric" in changes ||
-    "lyricsState" in changes ||
-    "currentSong" in changes
-  ) {
-    pushStateToNativeOverlay();
+  const lyricUpdated = "activeLyric" in changes || "lyricsState" in changes;
+  if (!lyricUpdated) {
+    if (!("currentSong" in changes)) return;
+    const oldSong = changes.currentSong.oldValue;
+    const newSong = changes.currentSong.newValue;
+    // Skip 1.5s position-only heartbeats; the overlay only reflects track identity & pause state
+    if (
+      songKey(oldSong) === songKey(newSong) &&
+      !!oldSong?.paused === !!newSong?.paused
+    ) {
+      return;
+    }
   }
+  pushStateToNativeOverlay();
 });
 
 // Last songKey a cover lookup was attempted for — the lookup must run at most
@@ -611,54 +624,6 @@ async function init() {
   injectContentScriptsToOpenTabs().catch(() => {});
 }
 
-// Log formatting and management helper (serialized to avoid race conditions)
-function addLog(type, message) {
-  logQueue = logQueue
-    .then(async () => {
-      const time = new Date().toLocaleTimeString("en-US", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false,
-      });
-      const logEntry = { time, type, message };
-
-      const data = await chrome.storage.local.get(["logs"]);
-      const logs = data.logs || [];
-      logs.unshift(logEntry);
-      if (logs.length > 50) logs.pop();
-
-      await chrome.storage.local.set({ logs });
-
-      // Notify popup if open
-      chrome.runtime
-        .sendMessage({ type: "LOGS_UPDATED", logs })
-        .catch(() => {});
-    })
-    .catch((err) => console.error("[Background] Failed to write log:", err));
-  return logQueue;
-}
-
-// Connect listeners to DiscordStatus
-statusClient.on("status-updated", async (result) => {
-  if (result.success) {
-    await addLog("success", `✅ Discord: ${result.text}`);
-  } else {
-    await addLog(
-      "error",
-      `❌ Error: Failed to update status: ${result.error} (${result.text})`,
-    );
-  }
-});
-
-statusClient.on("status-queued", async (result) => {
-  await addLog("queued", `⏳ Queued: ${result.text}`);
-});
-
-statusClient.on("status-discarded", async (result) => {
-  await addLog("skipped", `⏩ Skipped: ${result.text}`);
-});
-
 // Connect listeners to LyricsSyncer
 syncer.on("lineChanged", async (event) => {
   const gen = syncGeneration;
@@ -685,15 +650,19 @@ syncer.on("lineChanged", async (event) => {
 
   if (statusClient.hasToken()) {
     // Paused: the lyric still updates in the popup, but nothing goes to Discord.
-    const { syncEnabled } = await chrome.storage.local.get(["syncEnabled"]);
-    if (syncEnabled === false) return;
+    const data = await chrome.storage.local.get([
+      "syncEnabled",
+      "settings",
+      "currentSong",
+    ]);
+    if (data.syncEnabled === false) return;
+    if (gen !== syncGeneration) return;
     if (event.isIntro) {
       // Song is in intro / rhythm section before first lyric:
       // Clear Discord status immediately so old song lyrics don't linger
       await statusClient.clearStatus();
     } else {
-      const data = await chrome.storage.local.get(["settings", "currentSong"]);
-      if (gen !== syncGeneration || !syncer._isRunning) return; // stale line, drop it
+      if (!syncer._isRunning) return; // stale line, drop it
       const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
       const statusText = buildDiscordStatusText(
         activeLyric,
@@ -717,10 +686,6 @@ async function disconnectActive() {
     "activeToken",
     "activeUser",
   ]);
-  await addLog(
-    "info",
-    "Discord account disconnected (local lyrics sync remains active).",
-  );
 }
 
 // Search and trigger lyrics synchronization
@@ -764,7 +729,6 @@ async function triggerSongSync(song) {
 
     const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
 
-    await addLog("info", `Searching lyrics: "${song.title}" - ${song.artist}`);
     const result = await fetcher.fetchLyrics(
       song.title,
       song.artist,
@@ -844,13 +808,6 @@ async function triggerSongSync(song) {
           );
         }
         if (isStale()) return;
-
-        if (transLang !== "off") {
-          const langLabel =
-            transLang === "id" ? "Indonesian" : "English";
-          await addLog("info", `🌐 Translation active: ${langLabel}.`);
-          if (isStale()) return;
-        }
       }
 
       const lState = {
@@ -879,7 +836,6 @@ async function triggerSongSync(song) {
           .sendMessage({ type: "LYRICS_LOADED", lyricsState: lState })
           .catch(() => {});
 
-        await addLog("success", "🎵 Instrumental track (no lyrics).");
         if (isStale()) return;
         // Paused: never push "Instrumental" to Discord either.
         if (statusClient.hasToken() && data.syncEnabled !== false) {
@@ -899,7 +855,6 @@ async function triggerSongSync(song) {
           .sendMessage({ type: "LYRICS_LOADED", lyricsState: lState })
           .catch(() => {});
 
-        await addLog("success", "✅ Synced lyrics found.");
         if (isStale()) return;
         if (!paused) {
           syncer.start(position);
@@ -924,7 +879,6 @@ async function triggerSongSync(song) {
           .sendMessage({ type: "LYRICS_LOADED", lyricsState: lState })
           .catch(() => {});
 
-        await addLog("success", "ℹ️ Plain text lyrics found.");
         if (isStale()) return;
         if (!paused) {
           syncer.start();
@@ -942,7 +896,6 @@ async function triggerSongSync(song) {
         }
       }
     } else {
-      await addLog("error", `❌ Lyrics not found for "${song.title}".`);
       if (isStale()) return;
       const notFoundState = {
         songKey: key,
@@ -1174,15 +1127,10 @@ async function processPlayerState(state) {
       console.error("[Background] triggerSongSync failed:", err),
     );
   } else {
-    if (prevSong && prevSong.paused !== state.paused) {
-      if (state.paused) {
-        await addLog("info", "⏸️ Playback paused.");
-        syncer.stop();
-        if (statusClient.hasToken()) {
-          await statusClient.clearStatus();
-        }
-      } else {
-        await addLog("info", "▶️ Playback resumed.");
+    if (prevSong && prevSong.paused !== state.paused && state.paused) {
+      syncer.stop();
+      if (statusClient.hasToken()) {
+        await statusClient.clearStatus();
       }
     }
     await ensureLyricsAndSync(state);
@@ -1198,13 +1146,11 @@ async function handleMessage(message, sender) {
       const data = await chrome.storage.local.get([
         "accounts",
         "activeAccount",
-        "activeToken",
         "activeUser",
         "syncEnabled",
         "currentSong",
         "lyricsState",
         "activeLyric",
-        "logs",
         "settings",
       ]);
 
@@ -1250,13 +1196,11 @@ async function handleMessage(message, sender) {
       return {
         accounts: data.accounts || {},
         activeAccount: data.activeAccount || null,
-        activeToken: data.activeToken || null,
         activeUser: data.activeUser || null,
         syncEnabled: data.syncEnabled !== false,
         currentSong: data.currentSong || null,
         lyricsState: data.lyricsState || null,
         activeLyric: data.activeLyric || null,
-        logs: data.logs || [],
         settings: { ...DEFAULT_SETTINGS, ...(data.settings || {}) },
       };
     }
@@ -1308,7 +1252,6 @@ async function handleMessage(message, sender) {
       const accounts = data.accounts || {};
       accounts[name] = token;
       await chrome.storage.local.set({ accounts });
-      await addLog("info", `Account profile "${name}" added.`);
       return { success: true, accounts };
     }
 
@@ -1328,7 +1271,6 @@ async function handleMessage(message, sender) {
       }
 
       await chrome.storage.local.set({ accounts });
-      await addLog("info", `Account profile "${name}" deleted.`);
       return { success: true, accounts, disconnected };
     }
 
@@ -1341,15 +1283,12 @@ async function handleMessage(message, sender) {
       if (!token)
         return { success: false, error: "Account token not found." };
 
-      await addLog("info", `Connecting to account "${name}"...`);
-
       const testClient = new DiscordStatus();
       testClient.setToken(token);
       const testResult = await testClient.testConnection();
 
       if (testResult.success) {
         statusClient.setToken(token);
-        statusClient._connected = true;
 
         await chrome.storage.local.set({
           activeAccount: name,
@@ -1361,11 +1300,6 @@ async function handleMessage(message, sender) {
             id: testResult.user.id,
           },
         });
-
-        await addLog(
-          "success",
-          `✅ Account "${name}" connected! User: ${testResult.user.globalName || testResult.user.username}`,
-        );
 
         // Immediately sync current lyric to Discord if a song is playing (without wiping loaded lyrics)
         const songData = await chrome.storage.local.get([
@@ -1408,10 +1342,6 @@ async function handleMessage(message, sender) {
 
         return { success: true, user: testResult.user };
       } else {
-        await addLog(
-          "error",
-          `❌ Failed to connect to "${name}": ${testResult.error}`,
-        );
         return { success: false, error: testResult.error };
       }
     }
@@ -1426,7 +1356,6 @@ async function handleMessage(message, sender) {
       await chrome.storage.local.set({ syncEnabled: enabled });
 
       if (enabled) {
-        await addLog("info", "Lyrics sync enabled.");
         const songData = await chrome.storage.local.get([
           "currentSong",
           "lyricsState",
@@ -1472,16 +1401,10 @@ async function handleMessage(message, sender) {
       } else {
         // Pausing only stops Discord status — the lyric ticker and the popup
         // keep running, so the lyrics stay visible and keep advancing.
-        await addLog("info", "Lyrics sync paused.");
         if (statusClient.hasToken()) {
           await statusClient.clearStatus();
         }
       }
-      return { success: true };
-    }
-
-    case "CLEAR_LOGS": {
-      await chrome.storage.local.set({ logs: [] });
       return { success: true };
     }
 
@@ -1533,10 +1456,6 @@ async function handleMessage(message, sender) {
 
         if (isSourceDisabled) {
           await clearSongSession();
-          await addLog(
-            "info",
-            "Media source disabled. Sync stopped.",
-          );
         }
       }
 
@@ -1583,7 +1502,6 @@ async function handleMessage(message, sender) {
         }
       }
 
-      await addLog("info", "Settings updated.");
       return { success: true };
     }
 
@@ -1676,7 +1594,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   const data = await chrome.storage.local.get(["currentSong"]);
   if (data.currentSong && data.currentSong.tabId === tabId) {
-    await addLog("info", "Media player tab closed.");
     await clearSongSession();
   }
 });
@@ -1691,7 +1608,6 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
         changeInfo.url.includes("music.youtube.com") ||
         changeInfo.url.includes("youtube.com");
       if (!isMediaUrl) {
-        await addLog("info", "Tab navigated away from media player.");
         await clearSongSession();
       }
     }
@@ -1725,13 +1641,10 @@ chrome.runtime.onStartup.addListener(async () => {
       "currentSong",
       "lyricsState",
       "activeLyric",
+      "logs",
     ]);
-    await addLog(
-      "info",
-      "Extension started. Previous session reset (Reset Session on Close enabled).",
-    );
   } else {
-    await addLog("info", "Extension started. Previous session restored.");
+    await chrome.storage.local.remove(["logs"]);
   }
   injectContentScriptsToOpenTabs().catch(() => {});
 });
@@ -1749,8 +1662,10 @@ chrome.runtime.onInstalled.addListener(async (details) => {
         "currentSong",
         "lyricsState",
         "activeLyric",
+        "logs",
       ]);
-      await addLog("info", "Extension installed/updated. Session reset.");
+    } else {
+      await chrome.storage.local.remove(["logs"]);
     }
   }
   injectContentScriptsToOpenTabs().catch(() => {});

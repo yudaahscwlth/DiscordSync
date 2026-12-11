@@ -14,13 +14,16 @@ const PANEL_PART = PANEL_MODE
   : null;
 if (PANEL_PART) document.body.setAttribute("data-panel-part", PANEL_PART);
 
+const NEEDS_HEADER = !PANEL_MODE || PANEL_PART === "header";
+const NEEDS_MAIN = !PANEL_MODE || PANEL_PART === "main";
+const NEEDS_LYRICS = !PANEL_MODE || PANEL_PART === "lyrics";
+
 let currentSyncEnabled = true;
-let activeAccountName = null;
-let activeToken = null;
 let latestSong = null;
 let latestLyricsState = null;
 let latestActiveLyric = null;
 let isPipActive = false;
+let isPanelVisible = true;
 
 // v30: tell the parent page (content script) how tall this part is, so it
 // can size the iframe element to the card. The main part is capped at
@@ -156,168 +159,145 @@ function computeLiveSyncedLyric(song, lyricsState) {
 
 // Tab switcher
 let tabLeaveTimer = null;
-document.querySelectorAll(".tab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    if (btn.classList.contains("active")) return;
-    const targetTab = btn.getAttribute("data-tab");
-    const nextPane = document.getElementById(targetTab);
-    if (!nextPane) return;
+if (NEEDS_MAIN) {
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (btn.classList.contains("active")) return;
+      const targetTab = btn.getAttribute("data-tab");
+      const nextPane = document.getElementById(targetTab);
+      if (!nextPane) return;
 
-    const prevPane = document.querySelector(".content-pane.active");
+      const prevPane = document.querySelector(".content-pane.active");
 
-    if (tabLeaveTimer) {
-      clearTimeout(tabLeaveTimer);
-      tabLeaveTimer = null;
-    }
-    document.querySelectorAll(".content-pane.leaving").forEach((p) => {
-      p.classList.remove("leaving");
-      p.style.top = "";
-    });
-
-    // Deactivate all tabs
-    document
-      .querySelectorAll(".tab-btn")
-      .forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-
-    if (
-      PANEL_MODE &&
-      PANEL_PART === "main" &&
-      prevPane &&
-      prevPane !== nextPane
-    ) {
-      // Cross-fade outgoing pane in place so shrinking the card never flashes empty glass.
-      const tabsH = document.querySelector(".app-tabs")?.offsetHeight || 0;
-      prevPane.style.top = tabsH + "px";
-      prevPane.classList.add("leaving");
-      prevPane.classList.remove("active");
-      nextPane.classList.add("active");
-      tabLeaveTimer = setTimeout(() => {
-        prevPane.classList.remove("leaving");
-        prevPane.style.top = "";
+      if (tabLeaveTimer) {
+        clearTimeout(tabLeaveTimer);
         tabLeaveTimer = null;
-      }, 220);
-    } else {
-      document
-        .querySelectorAll(".content-pane")
-        .forEach((p) => p.classList.remove("active"));
-      nextPane.classList.add("active");
-    }
-
-    if (PANEL_MODE && PANEL_PART === "main") {
-      const h = Math.ceil(measurePanelPartHeight());
-      if (Number.isFinite(h) && h > 0) {
-        lastReportedPanelHeight = h;
       }
-      window.parent.postMessage(
-        { type: "PANEL_TAB", tab: targetTab, height: h },
-        "*",
-      );
-    } else {
-      reportPanelPartHeight();
-    }
-  });
-});
-
-// Eye Toggle for Token visibility
-const tokenInput = document.getElementById("acc-token");
-const toggleEye = document.getElementById("btn-toggle-token-visibility");
-toggleEye.addEventListener("click", () => {
-  if (tokenInput.type === "password") {
-    tokenInput.type = "text";
-    toggleEye.innerHTML =
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M53.92,34.62A8,8,0,1,0,42.08,45.38L61.32,66.55C25,88.84,9.38,123.2,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208a127.11,127.11,0,0,0,52.07-10.83l22,24.21a8,8,0,1,0,11.84-10.76Zm47.33,75.84,41.67,45.85a32,32,0,0,1-41.67-45.85ZM128,192c-30.78,0-57.67-11.19-79.93-33.25A133.16,133.16,0,0,1,25,128c4.69-8.79,19.66-33.39,47.35-49.38l18,19.75a48,48,0,0,0,63.66,70l14.73,16.2A112,112,0,0,1,128,192Zm6-95.43a8,8,0,0,1,3-15.72,48.16,48.16,0,0,1,38.77,42.64,8,8,0,0,1-7.22,8.71,6.39,6.39,0,0,1-.75,0,8,8,0,0,1-8-7.26A32.09,32.09,0,0,0,134,96.57Zm113.28,34.69c-.42.94-10.55,23.37-33.36,43.8a8,8,0,1,1-10.67-11.92A132.77,132.77,0,0,0,231.05,128a133.15,133.15,0,0,0-23.12-30.77C185.67,75.19,158.78,64,128,64a118.37,118.37,0,0,0-19.36,1.57A8,8,0,1,1,106,49.79,134,134,0,0,1,128,48c34.88,0,66.57,13.26,91.66,38.35,18.83,18.83,27.3,37.62,27.65,38.41A8,8,0,0,1,247.31,131.26Z"/></svg>';
-  } else {
-    tokenInput.type = "password";
-    toggleEye.innerHTML =
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M247.31,124.76c-.35-.79-8.82-19.58-27.65-38.41C194.57,61.26,162.88,48,128,48S61.43,61.26,36.34,86.35C17.51,105.18,9,124,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208s66.57-13.26,91.66-38.34c18.83-18.83,27.3-37.61,27.65-38.4A8,8,0,0,0,247.31,124.76ZM128,192c-30.78,0-57.67-11.19-79.93-33.25A133.47,133.47,0,0,1,25,128,133.33,133.33,0,0,1,48.07,97.25C70.33,75.19,97.22,64,128,64s57.67,11.19,79.93,33.25A133.46,133.46,0,0,1,231.05,128C223.84,141.46,192.43,192,128,192Zm0-112a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Z"/></svg>';
-  }
-});
-
-// Guide Box Toggle & Copy Snippet
-const guideBox = document.getElementById("token-guide-box");
-document
-  .getElementById("link-token-instructions")
-  .addEventListener("click", (e) => {
-    e.preventDefault();
-    guideBox.style.display = "block";
-    reportPanelPartHeight();
-    // Scroll ONLY the inner tab pane (never scrollIntoView, which also scrolls
-    // the overflow:hidden iframe document/body and pushes .app-tabs off the top).
-    const pane = guideBox.closest(".content-pane");
-    if (pane) {
-      requestAnimationFrame(() => {
-        const top =
-          guideBox.getBoundingClientRect().top -
-          pane.getBoundingClientRect().top +
-          pane.scrollTop;
-        pane.scrollTo({ top: Math.max(0, top - 8), behavior: "smooth" });
+      document.querySelectorAll(".content-pane.leaving").forEach((p) => {
+        p.classList.remove("leaving");
+        p.style.top = "";
       });
+
+      // Deactivate all tabs
+      document
+        .querySelectorAll(".tab-btn")
+        .forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+
+      if (
+        PANEL_MODE &&
+        PANEL_PART === "main" &&
+        prevPane &&
+        prevPane !== nextPane
+      ) {
+        // Cross-fade outgoing pane in place so shrinking the card never flashes empty glass.
+        const tabsH = document.querySelector(".app-tabs")?.offsetHeight || 0;
+        prevPane.style.top = tabsH + "px";
+        prevPane.classList.add("leaving");
+        prevPane.classList.remove("active");
+        nextPane.classList.add("active");
+        tabLeaveTimer = setTimeout(() => {
+          prevPane.classList.remove("leaving");
+          prevPane.style.top = "";
+          tabLeaveTimer = null;
+        }, 220);
+      } else {
+        document
+          .querySelectorAll(".content-pane")
+          .forEach((p) => p.classList.remove("active"));
+        nextPane.classList.add("active");
+      }
+
+      if (targetTab === "tab-dashboard") {
+        updateProgress(latestSong);
+      } else {
+        syncWaveAnimationState();
+      }
+
+      if (PANEL_MODE && PANEL_PART === "main") {
+        const h = Math.ceil(measurePanelPartHeight());
+        if (Number.isFinite(h) && h > 0) {
+          lastReportedPanelHeight = h;
+        }
+        window.parent.postMessage(
+          { type: "PANEL_TAB", tab: targetTab, height: h },
+          "*",
+        );
+      } else {
+        reportPanelPartHeight();
+      }
+    });
+  });
+
+  // Eye Toggle for Token visibility
+  const tokenInput = document.getElementById("acc-token");
+  const toggleEye = document.getElementById("btn-toggle-token-visibility");
+  toggleEye.addEventListener("click", () => {
+    if (tokenInput.type === "password") {
+      tokenInput.type = "text";
+      toggleEye.innerHTML =
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M53.92,34.62A8,8,0,1,0,42.08,45.38L61.32,66.55C25,88.84,9.38,123.2,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208a127.11,127.11,0,0,0,52.07-10.83l22,24.21a8,8,0,1,0,11.84-10.76Zm47.33,75.84,41.67,45.85a32,32,0,0,1-41.67-45.85ZM128,192c-30.78,0-57.67-11.19-79.93-33.25A133.16,133.16,0,0,1,25,128c4.69-8.79,19.66-33.39,47.35-49.38l18,19.75a48,48,0,0,0,63.66,70l14.73,16.2A112,112,0,0,1,128,192Zm6-95.43a8,8,0,0,1,3-15.72,48.16,48.16,0,0,1,38.77,42.64,8,8,0,0,1-7.22,8.71,6.39,6.39,0,0,1-.75,0,8,8,0,0,1-8-7.26A32.09,32.09,0,0,0,134,96.57Zm113.28,34.69c-.42.94-10.55,23.37-33.36,43.8a8,8,0,1,1-10.67-11.92A132.77,132.77,0,0,0,231.05,128a133.15,133.15,0,0,0-23.12-30.77C185.67,75.19,158.78,64,128,64a118.37,118.37,0,0,0-19.36,1.57A8,8,0,1,1,106,49.79,134,134,0,0,1,128,48c34.88,0,66.57,13.26,91.66,38.35,18.83,18.83,27.3,37.62,27.65,38.41A8,8,0,0,1,247.31,131.26Z"/></svg>';
+    } else {
+      tokenInput.type = "password";
+      toggleEye.innerHTML =
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M247.31,124.76c-.35-.79-8.82-19.58-27.65-38.41C194.57,61.26,162.88,48,128,48S61.43,61.26,36.34,86.35C17.51,105.18,9,124,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208s66.57-13.26,91.66-38.34c18.83-18.83,27.3-37.61,27.65-38.4A8,8,0,0,0,247.31,124.76ZM128,192c-30.78,0-57.67-11.19-79.93-33.25A133.47,133.47,0,0,1,25,128,133.33,133.33,0,0,1,48.07,97.25C70.33,75.19,97.22,64,128,64s57.67,11.19,79.93,33.25A133.46,133.46,0,0,1,231.05,128C223.84,141.46,192.43,192,128,192Zm0-112a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Z"/></svg>';
     }
   });
-document.getElementById("btn-close-guide").addEventListener("click", () => {
-  guideBox.style.display = "none";
-  reportPanelPartHeight();
-});
-const copySnippetBtn = document.getElementById("btn-copy-token-code");
-if (copySnippetBtn) {
-  copySnippetBtn.addEventListener("click", async () => {
-    const codeEl = document.getElementById("token-console-snippet");
-    const labelEl = document.getElementById("copy-token-code-label");
-    if (!codeEl) return;
-    const text = codeEl.textContent.trim();
-    let copied = false;
-    try {
-      await navigator.clipboard.writeText(text);
-      copied = true;
-    } catch (_) {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      copied = document.execCommand("copy");
-      ta.remove();
-    }
-    if (copied) {
-      copySnippetBtn.classList.add("copied");
-      if (labelEl) labelEl.textContent = "Copied!";
-      setTimeout(() => {
-        copySnippetBtn.classList.remove("copied");
-        if (labelEl) labelEl.textContent = "Copy Code";
-      }, 1500);
-    }
+
+  // Guide Box Toggle & Copy Snippet
+  const guideBox = document.getElementById("token-guide-box");
+  document
+    .getElementById("link-token-instructions")
+    .addEventListener("click", (e) => {
+      e.preventDefault();
+      guideBox.style.display = "block";
+      reportPanelPartHeight();
+      // Scroll ONLY the inner tab pane (never scrollIntoView, which also scrolls
+      // the overflow:hidden iframe document/body and pushes .app-tabs off the top).
+      const pane = guideBox.closest(".content-pane");
+      if (pane) {
+        requestAnimationFrame(() => {
+          const top =
+            guideBox.getBoundingClientRect().top -
+            pane.getBoundingClientRect().top +
+            pane.scrollTop;
+          pane.scrollTo({ top: Math.max(0, top - 8), behavior: "smooth" });
+        });
+      }
+    });
+  document.getElementById("btn-close-guide").addEventListener("click", () => {
+    guideBox.style.display = "none";
+    reportPanelPartHeight();
   });
-}
-
-// Render Log List
-function renderLogs(logs) {
-  const container = document.getElementById("log-console");
-  container.innerHTML = "";
-
-  if (!logs || logs.length === 0) {
-    container.innerHTML =
-      '<div class="log-item info"><span class="log-time">--:--:--</span><span class="log-text">No activity logs.</span></div>';
-    return;
+  const copySnippetBtn = document.getElementById("btn-copy-token-code");
+  if (copySnippetBtn) {
+    copySnippetBtn.addEventListener("click", async () => {
+      const codeEl = document.getElementById("token-console-snippet");
+      const labelEl = document.getElementById("copy-token-code-label");
+      if (!codeEl) return;
+      const text = codeEl.textContent.trim();
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch (_) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand("copy");
+        ta.remove();
+      }
+      if (copied) {
+        copySnippetBtn.classList.add("copied");
+        if (labelEl) labelEl.textContent = "Copied!";
+        setTimeout(() => {
+          copySnippetBtn.classList.remove("copied");
+          if (labelEl) labelEl.textContent = "Copy Code";
+        }, 1500);
+      }
+    });
   }
-
-  logs.forEach((log) => {
-    const el = document.createElement("div");
-    el.className = `log-item ${log.type || "info"}`;
-
-    const timeSpan = document.createElement("span");
-    timeSpan.className = "log-time";
-    timeSpan.textContent = log.time || "00:00:00";
-
-    const textSpan = document.createElement("span");
-    textSpan.className = "log-text";
-    textSpan.textContent = log.message || "";
-
-    el.appendChild(timeSpan);
-    el.appendChild(textSpan);
-    container.appendChild(el);
-  });
-
-  // Scroll position is left natural so it stays in place when updated
 }
 
 // Render Saved Profiles
@@ -382,44 +362,14 @@ function renderSavedProfiles(accounts, activeAccount) {
   reportPanelPartHeight();
 }
 
-// Dashboard status-pill avatar: the real Discord avatar when connected,
-// initials from the account name when the user has no avatar, a note when logged out.
-// (The old hardcoded "RY" was just Askelad's initials as a placeholder.)
-function renderDiscordAvatar(activeUser) {
-  const el = document.getElementById("disc-avatar");
-  if (!el) return;
-  if (activeUser && activeUser.avatar) {
-    el.innerHTML = "";
-    const img = document.createElement("img");
-    img.src = `https://cdn.discordapp.com/avatars/${activeUser.id}/${activeUser.avatar}.png?size=128`;
-    img.alt = "";
-    img.addEventListener(
-      "error",
-      () => {
-        el.textContent = "\u266a";
-      },
-      { once: true },
-    );
-    el.appendChild(img);
-  } else if (activeUser) {
-    const name = activeUser.globalName || activeUser.username || "";
-    const initials =
-      name
-        .replace(/[^A-Za-z0-9 ]/g, "")
-        .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((w) => w[0].toUpperCase())
-        .join("") || "\u266a";
-    el.textContent = initials;
-  } else {
-    el.textContent = "\u266a";
-  }
-}
-
 // Render Active Profile Display
 function renderActiveProfile(activeAccount, activeUser) {
-  renderDiscordAvatar(activeUser);
+  const isConnected = !!(activeAccount && activeUser);
+  if (NEEDS_HEADER) {
+    setIndicator("discord", isConnected);
+  }
+  if (!NEEDS_MAIN) return;
+
   const details = document.getElementById("active-profile-details");
   const avatarPlaceholder = details.querySelector(
     ".profile-avatar-placeholder",
@@ -428,7 +378,7 @@ function renderActiveProfile(activeAccount, activeUser) {
   const statusEl = details.querySelector(".profile-status");
   const disconnectBtn = document.getElementById("btn-disconnect");
 
-  if (activeAccount && activeUser) {
+  if (isConnected) {
     avatarPlaceholder.innerHTML = "";
     if (activeUser.avatar) {
       const img = document.createElement("img");
@@ -450,18 +400,12 @@ function renderActiveProfile(activeAccount, activeUser) {
     nameEl.textContent = activeUser.globalName || activeUser.username;
     statusEl.textContent = `Profile: ${activeAccount}`;
     if (disconnectBtn) disconnectBtn.style.display = "block";
-
-    // Set Discord status indicator to online
-    setIndicator("discord", true);
   } else {
     avatarPlaceholder.innerHTML =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor" class="ph-svg"><path d="M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg>';
     nameEl.textContent = "Not Connected";
     statusEl.textContent = "Connect a Discord token to get started";
     if (disconnectBtn) disconnectBtn.style.display = "none";
-
-    // Set Discord status indicator to offline
-    setIndicator("discord", false);
   }
 }
 
@@ -554,11 +498,16 @@ function buildWavePathD(knobX) {
   return d;
 }
 
+const dashboardPaneEl = document.getElementById("tab-dashboard");
+const progressTrackEl = document.querySelector(".progress-track");
+const progressWavePathEl = document.getElementById("progress-wave-path");
+const progressFillEl = document.getElementById("progress-fill");
+const progressKnobEl = document.getElementById("progress-knob");
+const progressElapsedEl = document.getElementById("progress-elapsed");
+const progressRemainingEl = document.getElementById("progress-remaining");
+
 function renderWaveFrame() {
-  const pathEl = document.getElementById("progress-wave-path");
-  const fill = document.getElementById("progress-fill");
-  const knob = document.getElementById("progress-knob");
-  if (!pathEl || !fill || !knob) return;
+  if (!progressWavePathEl || !progressFillEl || !progressKnobEl) return;
 
   const clamped = Math.max(
     0,
@@ -566,12 +515,12 @@ function renderWaveFrame() {
   );
   const knobX = WAVE_START_X + clamped * WAVE_WIDTH;
 
-  pathEl.setAttribute("d", buildWavePathD(knobX));
+  progressWavePathEl.setAttribute("d", buildWavePathD(knobX));
 
   const knobY = computeWaveY(knobX, knobX);
-  fill.setAttribute("width", clamped <= 0 ? "0" : knobX.toFixed(2));
-  knob.setAttribute("cx", knobX.toFixed(2));
-  knob.setAttribute("cy", knobY.toFixed(2));
+  progressFillEl.setAttribute("width", clamped <= 0 ? "0" : knobX.toFixed(2));
+  progressKnobEl.setAttribute("cx", knobX.toFixed(2));
+  progressKnobEl.setAttribute("cy", knobY.toFixed(2));
 }
 
 function isWavePlaying() {
@@ -585,7 +534,10 @@ function isWavePlaying() {
 }
 
 function canRunWaveLoop() {
-  if (PANEL_MODE && PANEL_PART !== "main") return false;
+  if (!NEEDS_MAIN) return false;
+  if (!isPanelVisible) return false;
+  if (dashboardPaneEl && !dashboardPaneEl.classList.contains("active"))
+    return false;
   if (document.visibilityState === "hidden") return false;
   if (
     window.matchMedia &&
@@ -677,7 +629,9 @@ function syncWaveAnimationState() {
   }
 }
 
-document.addEventListener("visibilitychange", syncWaveAnimationState);
+if (NEEDS_MAIN) {
+  document.addEventListener("visibilitychange", syncWaveAnimationState);
+}
 
 function triggerScrubRipple(pct, impulseStrength) {
   const x = WAVE_START_X + Math.max(0, Math.min(1, pct)) * WAVE_WIDTH;
@@ -701,11 +655,8 @@ function fmtProgressTime(ms) {
   );
 }
 function updateProgress(song) {
-  const track = document.querySelector(".progress-track");
-  const fill = document.getElementById("progress-fill");
-  const elapsedEl = document.getElementById("progress-elapsed");
-  const remainingEl = document.getElementById("progress-remaining");
-  if (!fill || !elapsedEl || !remainingEl) return;
+  if (!NEEDS_MAIN || !progressFillEl || !progressElapsedEl || !progressRemainingEl)
+    return;
 
   const hasValidDuration = !!(
     song &&
@@ -713,7 +664,7 @@ function updateProgress(song) {
     Number.isFinite(song.duration) &&
     song.duration > 0
   );
-  if (track) track.classList.toggle("is-disabled", !hasValidDuration);
+  if (progressTrackEl) progressTrackEl.classList.toggle("is-disabled", !hasValidDuration);
 
   if (isScrubbingWave) {
     syncWaveAnimationState();
@@ -721,9 +672,11 @@ function updateProgress(song) {
   }
 
   if (!hasValidDuration) {
-    setWaveProgress(0);
-    elapsedEl.textContent = "00:00";
-    remainingEl.textContent = "-00:00";
+    if (wavePct !== 0 || progressFillEl.getAttribute("width") !== "0") {
+      setWaveProgress(0);
+    }
+    setTextIfChanged(progressElapsedEl, "00:00");
+    setTextIfChanged(progressRemainingEl, "-00:00");
     syncWaveAnimationState();
     return;
   }
@@ -743,16 +696,20 @@ function updateProgress(song) {
     ? 0
     : Math.max(0, Date.now() - (song.receivedAt || Date.now()));
   const pos = Math.min(base + elapsedLive, song.duration);
-  setWaveProgress(pos / song.duration);
-  elapsedEl.textContent = fmtProgressTime(pos);
-  remainingEl.textContent = "-" + fmtProgressTime(song.duration - pos);
+  const nextPct = pos / song.duration;
+  if (waveAnimId) {
+    wavePct = nextPct;
+  } else {
+    setWaveProgress(nextPct);
+  }
+  setTextIfChanged(progressElapsedEl, fmtProgressTime(pos));
+  setTextIfChanged(progressRemainingEl, "-" + fmtProgressTime(song.duration - pos));
   syncWaveAnimationState();
 }
 
 // Interactive click & drag seeking along the wave progress bar
-(function initWaveScrubbing() {
-  const track = document.querySelector(".progress-track");
-  if (!track) return;
+if (NEEDS_MAIN && progressTrackEl) {
+  const track = progressTrackEl;
 
   function getPctFromPointer(e) {
     const svg = track.querySelector(".progress-wave-svg");
@@ -774,12 +731,11 @@ function updateProgress(song) {
     setWaveProgress(pct);
     if (!latestSong || !latestSong.duration) return;
     const previewMs = pct * latestSong.duration;
-    const elapsedEl = document.getElementById("progress-elapsed");
-    const remainingEl = document.getElementById("progress-remaining");
-    if (elapsedEl) elapsedEl.textContent = fmtProgressTime(previewMs);
-    if (remainingEl)
-      remainingEl.textContent =
-        "-" + fmtProgressTime(latestSong.duration - previewMs);
+    setTextIfChanged(progressElapsedEl, fmtProgressTime(previewMs));
+    setTextIfChanged(
+      progressRemainingEl,
+      "-" + fmtProgressTime(latestSong.duration - previewMs),
+    );
   }
 
   function commitSeek(pct) {
@@ -849,7 +805,7 @@ function updateProgress(song) {
     } catch (_) {}
     updateProgress(latestSong);
   });
-})();
+}
 
 // Transport icons as inline SVG so play/pause are optically centred and
 // symmetric (the ▶/⏸ text glyphs rendered at different sizes and offsets).
@@ -868,6 +824,23 @@ function formatSourceLabel(domain) {
 
 // Update Now Playing UI card
 function updateNowPlaying(song) {
+  const hasSong = !!(song && song.title);
+
+  if (NEEDS_HEADER) {
+    const pinBtn = document.getElementById("btn-pin-lyrics");
+    setIndicator("media", hasSong && !song.paused);
+    if (hasSong) {
+      if (pinBtn) pinBtn.disabled = !song.tabId;
+      refreshPipStatus(song.tabId);
+    } else {
+      isPipActive = false;
+      if (pinBtn) pinBtn.disabled = true;
+      updatePinButtonState();
+    }
+  }
+
+  if (!NEEDS_MAIN) return;
+
   const playPauseBtn = document.getElementById("btn-play-pause");
   const prevBtn = document.getElementById("btn-prev");
   const nextBtn = document.getElementById("btn-next");
@@ -877,9 +850,8 @@ function updateNowPlaying(song) {
   const artist = document.getElementById("track-artist");
   const source = document.getElementById("track-source-label");
   const toggleBtn = document.getElementById("btn-toggle-sync-active");
-  const pinBtn = document.getElementById("btn-pin-lyrics");
 
-  if (song && song.title) {
+  if (hasSong) {
     title.textContent = song.title;
     artist.textContent = song.artist || "Unknown Artist";
     // Album cover: show the real art when we have it, the glass-note tile otherwise.
@@ -893,9 +865,7 @@ function updateNowPlaying(song) {
     }
     source.textContent = formatSourceLabel(song.domain);
 
-    setIndicator("media", !song.paused);
-
-    // Enable sync & pin controls whenever a track is detected
+    // Enable sync & transport controls whenever a track is detected
     toggleBtn.disabled = false;
     if (playPauseBtn) {
       playPauseBtn.disabled = false;
@@ -903,18 +873,13 @@ function updateNowPlaying(song) {
     }
     if (prevBtn) prevBtn.disabled = false;
     if (nextBtn) nextBtn.disabled = false;
-    if (pinBtn) pinBtn.disabled = !song.tabId;
     updateSyncButtonState();
-    if (!PANEL_MODE || PANEL_PART === "header") {
-      refreshPipStatus(song.tabId);
-    }
   } else {
     coverContainer.classList.remove("has-cover");
     coverImg.removeAttribute("src");
     title.textContent = "No music detected";
     artist.textContent = "Play a song on Spotify Web, YT Music, or YouTube";
     source.textContent = "NO SONG";
-    setIndicator("media", false);
     toggleBtn.disabled = true;
     if (playPauseBtn) {
       playPauseBtn.disabled = true;
@@ -922,17 +887,11 @@ function updateNowPlaying(song) {
     }
     if (prevBtn) prevBtn.disabled = true;
     if (nextBtn) nextBtn.disabled = true;
-    isPipActive = false;
-    if (pinBtn) pinBtn.disabled = true;
-    updatePinButtonState();
   }
-  if (!PANEL_MODE || PANEL_PART === "main") {
-    updateProgress(song);
-  }
-  capLyricsCardHeight();
-  if (PANEL_PART !== "lyrics") {
-    reportPanelPartHeight();
-  }
+
+  updateProgress(song);
+  if (!PANEL_MODE) capLyricsCardHeight();
+  reportPanelPartHeight();
 }
 
 // Update Pin Lyrics Button label and active state
@@ -1095,7 +1054,7 @@ function setTextIfChanged(el, value) {
 }
 
 function updateLyricsUI(activeLyric, lyricsState) {
-  if (PANEL_MODE && PANEL_PART !== "lyrics") return;
+  if (!NEEDS_LYRICS) return;
   animateLyricsCardHeight(() => updateLyricsUIInner(activeLyric, lyricsState));
 }
 
@@ -1105,88 +1064,32 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
   const currentEl = document.getElementById("lyric-current");
   const transEl = document.getElementById("lyric-translation");
   const nextEl = document.getElementById("lyric-next");
-  const badge = document.getElementById("lyrics-sync-type");
-  const syncLabel = document.getElementById("discord-sync-label");
-  // The Discord status pill was removed (Askelad, 2026-12-03 — "hapus aja pill
-  // discord agar lebih lega"), so there is no preview element anymore. The
-  // assignments below write to a dummy instead of throwing.
-  const preview = document.getElementById("discord-status-preview") || {};
-
-  let emoji = document.getElementById("setting-emoji").value;
-  if (emoji === "custom") {
-    emoji = document.getElementById("setting-emoji-custom").value.trim();
-  }
-  const emojiPrefix = emoji ? `${emoji} ` : "";
-  const showArtist = document.getElementById("setting-show-artist").checked;
-  const translationLang =
-    document.getElementById("setting-translation-lang")?.value || "off";
-  const translationMode =
-    document.getElementById("setting-translation-mode")?.value || "bilingual";
-  const songArtist = document.getElementById("track-artist").textContent;
-  const songTitle = document.getElementById("track-title").textContent;
-  const hasSong = songTitle && songTitle !== "No music detected";
-
-  if (syncLabel) {
-    if (!currentSyncEnabled) {
-      setTextIfChanged(syncLabel, "SYNC PAUSED");
-    } else if (activeToken) {
-      setTextIfChanged(syncLabel, "SYNCING TO DISCORD");
-    } else {
-      setTextIfChanged(syncLabel, "STATUS PREVIEW (DISCORD OFFLINE)");
-    }
-  }
+  const hasSong = !!(latestSong && latestSong.title);
 
   if (lyricsState) {
     if (lyricsState.loading) {
-      setTextIfChanged(badge, "Searching...");
-      if (badge.className !== "badge") badge.className = "badge";
-
       setTextIfChanged(prevEl, "...");
       setTextIfChanged(currentEl, "Searching for lyrics...");
       setTextIfChanged(transEl, "");
       setTextIfChanged(nextEl, "...");
-      preview.textContent = !currentSyncEnabled
-        ? "Sync paused"
-        : `${emojiPrefix}Fetching lyrics...`;
       return;
     }
 
     if (lyricsState.notFound) {
-      setTextIfChanged(badge, "Not Found");
-      if (badge.className !== "badge") badge.className = "badge";
-
       setTextIfChanged(prevEl, "...");
       setTextIfChanged(currentEl, "Lyrics not available for this song");
       setTextIfChanged(transEl, "");
       setTextIfChanged(nextEl, "...");
-      preview.textContent = !currentSyncEnabled
-        ? "Sync paused"
-        : `${emojiPrefix}Lyrics not found`;
       return;
     }
 
     if (lyricsState.instrumental) {
-      setTextIfChanged(badge, "Instrumental");
-      if (badge.className !== "badge synced") badge.className = "badge synced";
-
       setTextIfChanged(prevEl, "...");
       setTextIfChanged(currentEl, "[Instrumental Track - No Lyrics]");
       setTextIfChanged(transEl, "");
       setTextIfChanged(nextEl, "...");
-      preview.textContent = !currentSyncEnabled
-        ? "Sync paused"
-        : `${emojiPrefix}Instrumental`;
       return;
     }
-
-    const isSynced = activeLyric
-      ? activeLyric.isSynced
-      : lyricsState.syncedLyrics
-        ? true
-        : false;
-    const nextBadgeClass = `badge ${isSynced ? "synced" : ""}`;
-    setTextIfChanged(badge, isSynced ? "Synced LRC" : "Plain Text");
-    if (badge.className !== nextBadgeClass) badge.className = nextBadgeClass;
 
     if (
       activeLyric &&
@@ -1199,11 +1102,6 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
         setTextIfChanged(transEl, "");
         setTextIfChanged(prevEl, "...");
         setTextIfChanged(nextEl, lyricsState.allLines[0] || "...");
-        preview.textContent = !currentSyncEnabled
-          ? "Sync paused"
-          : activeToken
-            ? "Waiting for first verse (status clear)"
-            : `${emojiPrefix}Waiting for first verse...`;
         return;
       }
 
@@ -1224,33 +1122,6 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
           index < total - 1 ? lyricsState.allLines[index + 1] : "...",
         );
       if (changed) keepActiveLyricVisible();
-
-      if (!currentSyncEnabled) {
-        preview.textContent = "Sync paused";
-        return;
-      }
-
-      let previewText = text;
-      if (
-        translationLang !== "off" &&
-        translationMode === "bilingual" &&
-        activeTrans
-      ) {
-        previewText = `${text} (${activeTrans})`;
-      }
-      if (
-        showArtist &&
-        hasSong &&
-        songArtist &&
-        songArtist !== "Unknown Artist" &&
-        songArtist !== "Play a song on Spotify Web, YT Music, or YouTube"
-      ) {
-        const withArtist = `${previewText} - ${songArtist}`;
-        if (withArtist.length <= 128 || previewText.length > 120) {
-          previewText = withArtist;
-        }
-      }
-      preview.textContent = `${emojiPrefix}${previewText}`;
     } else if (lyricsState.allLines && lyricsState.allLines.length > 0) {
       // Lyrics loaded, show first line while waiting for playback timestamp
       const firstTrans =
@@ -1260,23 +1131,14 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
         setTextIfChanged(currentEl, lyricsState.allLines[0]) |
         setTextIfChanged(transEl, firstTrans) |
         setTextIfChanged(nextEl, lyricsState.allLines[1] || "...");
-      preview.textContent = !currentSyncEnabled
-        ? "Sync paused"
-        : `${emojiPrefix}${lyricsState.allLines[0]}`;
       if (changed) keepActiveLyricVisible();
     } else {
       setTextIfChanged(prevEl, "...");
       setTextIfChanged(currentEl, "Preparing sync...");
       setTextIfChanged(transEl, "");
       setTextIfChanged(nextEl, "...");
-      preview.textContent = !currentSyncEnabled
-        ? "Sync paused"
-        : `${emojiPrefix}Syncing...`;
     }
   } else {
-    setTextIfChanged(badge, hasSong ? "Loading..." : "None");
-    if (badge.className !== "badge") badge.className = "badge";
-
     setTextIfChanged(prevEl, "...");
     setTextIfChanged(
       currentEl,
@@ -1286,14 +1148,6 @@ function updateLyricsUIInner(activeLyric, lyricsState) {
     );
     setTextIfChanged(transEl, "");
     setTextIfChanged(nextEl, "...");
-
-    if (hasSong) {
-      preview.textContent = !currentSyncEnabled
-        ? "Sync paused"
-        : `${emojiPrefix}Preparing sync...`;
-    } else {
-      preview.textContent = `${emojiPrefix}Waiting for music...`;
-    }
   }
 }
 
@@ -1306,66 +1160,72 @@ async function loadState() {
     }
 
     currentSyncEnabled = response.syncEnabled;
-    activeAccountName = response.activeAccount;
-    activeToken = response.activeToken;
-
-    // Checkboxes & buttons sync
-    document.getElementById("setting-sync-toggle").checked = currentSyncEnabled;
-
-    // Load settings values
-    const settings = response.settings;
-    document.getElementById("setting-interval").value =
-      settings.updateInterval.toString();
-    document.getElementById("setting-show-artist").checked =
-      settings.showArtist;
-    document.getElementById("setting-session-reset").checked =
-      settings.resetSessionOnClose !== false;
-    document.getElementById("setting-romaji-toggle").checked =
-      settings.romajiTranslation !== false;
-    document.getElementById("setting-translation-lang").value =
-      settings.translationLanguage || "off";
-    document.getElementById("setting-translation-mode").value =
-      settings.translationMode || "bilingual";
-    document.getElementById("setting-display-mode").value =
-      settings.displayMode || "panel";
-    updateTranslationModeVisibility();
-    // Load emoji settings
-    const currentEmoji = settings.emoji ?? "🎵";
-    const select = document.getElementById("setting-emoji");
-    const customInput = document.getElementById("setting-emoji-custom");
-    const predefinedOptions = ["", "🎵", "🎶", "🎤", "🎧", "💿", "✨"];
-    if (predefinedOptions.includes(currentEmoji)) {
-      select.value = currentEmoji;
-      customInput.style.display = "none";
-      customInput.value = "";
-    } else {
-      select.value = "custom";
-      customInput.style.display = "block";
-      customInput.value = currentEmoji || "";
-    }
-
-    // Load media sources checkboxes
-    document.getElementById("setting-source-spotify").checked =
-      settings.sourceSpotify;
-    document.getElementById("setting-source-ytmusic").checked =
-      settings.sourceYoutubeMusic;
-    document.getElementById("setting-source-youtube").checked =
-      settings.sourceYoutube;
-
     latestSong = response.currentSong || null;
-    latestLyricsState = response.lyricsState || null;
-    latestActiveLyric = response.activeLyric || null;
 
-    if (latestSong && latestLyricsState && latestLyricsState.syncedLyrics) {
-      const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
-      if (liveLyric) latestActiveLyric = liveLyric;
+    if (NEEDS_MAIN) {
+      // Checkboxes & buttons sync
+      document.getElementById("setting-sync-toggle").checked =
+        currentSyncEnabled;
+
+      // Load settings values
+      const settings = response.settings;
+      document.getElementById("setting-interval").value =
+        settings.updateInterval.toString();
+      document.getElementById("setting-show-artist").checked =
+        settings.showArtist;
+      document.getElementById("setting-session-reset").checked =
+        settings.resetSessionOnClose !== false;
+      document.getElementById("setting-romaji-toggle").checked =
+        settings.romajiTranslation !== false;
+      document.getElementById("setting-translation-lang").value =
+        settings.translationLanguage || "off";
+      document.getElementById("setting-translation-mode").value =
+        settings.translationMode || "bilingual";
+      document.getElementById("setting-display-mode").value =
+        settings.displayMode || "panel";
+      updateTranslationModeVisibility();
+      // Load emoji settings
+      const currentEmoji = settings.emoji ?? "🎵";
+      const select = document.getElementById("setting-emoji");
+      const customInput = document.getElementById("setting-emoji-custom");
+      const predefinedOptions = ["", "🎵", "🎶", "🎤", "🎧", "💿", "✨"];
+      if (predefinedOptions.includes(currentEmoji)) {
+        select.value = currentEmoji;
+        customInput.style.display = "none";
+        customInput.value = "";
+      } else {
+        select.value = "custom";
+        customInput.style.display = "block";
+        customInput.value = currentEmoji || "";
+      }
+
+      // Load media sources checkboxes
+      document.getElementById("setting-source-spotify").checked =
+        settings.sourceSpotify;
+      document.getElementById("setting-source-ytmusic").checked =
+        settings.sourceYoutubeMusic;
+      document.getElementById("setting-source-youtube").checked =
+        settings.sourceYoutube;
+
+      renderSavedProfiles(response.accounts, response.activeAccount);
     }
 
-    renderSavedProfiles(response.accounts, response.activeAccount);
-    renderActiveProfile(response.activeAccount, response.activeUser);
-    updateNowPlaying(latestSong);
-    updateLyricsUI(latestActiveLyric, latestLyricsState);
-    renderLogs(response.logs);
+    if (NEEDS_HEADER || NEEDS_MAIN) {
+      renderActiveProfile(response.activeAccount, response.activeUser);
+      updateNowPlaying(latestSong);
+    }
+
+    if (NEEDS_LYRICS) {
+      latestLyricsState = response.lyricsState || null;
+      latestActiveLyric = response.activeLyric || null;
+
+      if (latestSong && latestLyricsState && latestLyricsState.syncedLyrics) {
+        const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
+        if (liveLyric) latestActiveLyric = liveLyric;
+      }
+
+      updateLyricsUI(latestActiveLyric, latestLyricsState);
+    }
   });
 }
 
@@ -1439,34 +1299,6 @@ async function deleteAccount(name) {
   }
 }
 
-// Form Add Account Submission
-document.getElementById("form-add-account").addEventListener("submit", (e) => {
-  e.preventDefault();
-
-  const name = document.getElementById("acc-name").value.trim();
-  const token = document.getElementById("acc-token").value.trim();
-
-  if (!name || !token) return;
-
-  chrome.runtime.sendMessage(
-    { type: "ADD_ACCOUNT", name, token },
-    (response) => {
-      if (response && response.success) {
-        // Clear inputs
-        document.getElementById("acc-name").value = "";
-        document.getElementById("acc-token").value = "";
-
-        loadState();
-
-        // Auto switch focus to profiles list by triggering click simulation if wanted,
-        // but just loading state will display it. We can show an alert or just rely on log.
-      } else {
-        alert(`Error: ${response.error}`);
-      }
-    },
-  );
-});
-
 // Disconnect session helper
 async function disconnectAccountSession() {
   const confirmed = await showCustomConfirm(
@@ -1481,43 +1313,6 @@ async function disconnectAccountSession() {
     });
   }
 }
-
-// Disconnect active session
-document
-  .getElementById("btn-disconnect")
-  .addEventListener("click", disconnectAccountSession);
-
-// Toggle Sync from Dashboard button
-document
-  .getElementById("btn-toggle-sync-active")
-  .addEventListener("click", () => {
-    const newEnabled = !currentSyncEnabled;
-    chrome.runtime.sendMessage(
-      { type: "TOGGLE_SYNC", enabled: newEnabled },
-      (response) => {
-        if (response && response.success) {
-          currentSyncEnabled = newEnabled;
-          document.getElementById("setting-sync-toggle").checked = newEnabled;
-          updateSyncButtonState();
-          loadState();
-        }
-      },
-    );
-  });
-
-// Toggle Sync from Settings checkbox
-document
-  .getElementById("setting-sync-toggle")
-  .addEventListener("change", (e) => {
-    const enabled = e.target.checked;
-    chrome.runtime.sendMessage({ type: "TOGGLE_SYNC", enabled }, (response) => {
-      if (response && response.success) {
-        currentSyncEnabled = enabled;
-        updateSyncButtonState();
-        loadState();
-      }
-    });
-  });
 
 function updateTranslationModeVisibility() {
   const langSelect = document.getElementById("setting-translation-lang");
@@ -1578,13 +1373,12 @@ function saveSettings() {
     (response) => {
       if (chrome.runtime.lastError || !response || !response.success) {
         console.error("Error saving settings:", chrome.runtime.lastError);
-      } else {
-        // Refresh the lyrics UI to update status preview instantly
-        chrome.runtime.sendMessage({ type: "GET_STATE" }, (response) => {
-          if (response) {
-            latestSong = response.currentSong || null;
-            latestLyricsState = response.lyricsState || null;
-            latestActiveLyric = response.activeLyric || null;
+      } else if (NEEDS_LYRICS) {
+        chrome.runtime.sendMessage({ type: "GET_STATE" }, (stateRes) => {
+          if (stateRes) {
+            latestSong = stateRes.currentSong || null;
+            latestLyricsState = stateRes.lyricsState || null;
+            latestActiveLyric = stateRes.activeLyric || null;
             if (
               latestSong &&
               latestLyricsState &&
@@ -1609,89 +1403,159 @@ function saveSettings() {
   reportPanelPartHeight();
 }
 
-// Add event listeners for settings inputs
-document
-  .getElementById("setting-interval")
-  .addEventListener("change", saveSettings);
-document
-  .getElementById("setting-show-artist")
-  .addEventListener("change", saveSettings);
-document
-  .getElementById("setting-session-reset")
-  .addEventListener("change", saveSettings);
-document
-  .getElementById("setting-romaji-toggle")
-  .addEventListener("change", saveSettings);
-document
-  .getElementById("setting-translation-lang")
-  .addEventListener("change", () => {
-    updateTranslationModeVisibility();
-    saveSettings();
-  });
-document
-  .getElementById("setting-translation-mode")
-  .addEventListener("change", saveSettings);
-document
-  .getElementById("setting-display-mode")
-  .addEventListener("change", saveSettings);
-document.getElementById("setting-emoji").addEventListener("change", (e) => {
-  const customInput = document.getElementById("setting-emoji-custom");
-  if (e.target.value === "custom") {
-    customInput.style.display = "block";
-    customInput.focus();
-  } else {
-    customInput.style.display = "none";
-    saveSettings();
-  }
-});
-document
-  .getElementById("setting-emoji-custom")
-  .addEventListener("change", saveSettings);
-document
-  .getElementById("setting-emoji-custom")
-  .addEventListener("blur", saveSettings);
-document
-  .getElementById("setting-source-spotify")
-  .addEventListener("change", saveSettings);
-document
-  .getElementById("setting-source-ytmusic")
-  .addEventListener("change", saveSettings);
-document
-  .getElementById("setting-source-youtube")
-  .addEventListener("change", saveSettings);
-
-// Pin / Unpin Always-on-Top Floating Lyrics Box
-// Broken cover URL -> first retry the smaller YouTube thumbnail
-// (maxresdefault 404s on some videos), then fall back to the glass-note tile.
-const coverImgEl = document.getElementById("track-cover");
-if (coverImgEl) {
-  coverImgEl.addEventListener("error", () => {
-    const src = coverImgEl.getAttribute("src") || "";
-    if (src.includes("maxresdefault")) {
-      coverImgEl.src = src.replace("maxresdefault", "hqdefault");
-      return;
-    }
-    document.getElementById("cover-container")?.classList.remove("has-cover");
-  });
-}
-
 // Transport controls — real playback control via the player tab (background routes it).
 function sendMediaControl(action) {
   chrome.runtime.sendMessage({ type: "MEDIA_CONTROL", action }, () => {
     void chrome.runtime.lastError;
   });
 }
-const prevBtnEl = document.getElementById("btn-prev");
-if (prevBtnEl)
-  prevBtnEl.addEventListener("click", () => sendMediaControl("previous"));
-const playPauseBtnEl = document.getElementById("btn-play-pause");
-if (playPauseBtnEl)
-  playPauseBtnEl.addEventListener("click", () => sendMediaControl("toggle"));
-const nextBtnEl = document.getElementById("btn-next");
-if (nextBtnEl)
-  nextBtnEl.addEventListener("click", () => sendMediaControl("next"));
 
-const pinLyricsBtn = document.getElementById("btn-pin-lyrics");
+if (NEEDS_MAIN) {
+  // Form Add Account Submission
+  document
+    .getElementById("form-add-account")
+    .addEventListener("submit", (e) => {
+      e.preventDefault();
+
+      const name = document.getElementById("acc-name").value.trim();
+      const token = document.getElementById("acc-token").value.trim();
+
+      if (!name || !token) return;
+
+      chrome.runtime.sendMessage(
+        { type: "ADD_ACCOUNT", name, token },
+        (response) => {
+          if (response && response.success) {
+            document.getElementById("acc-name").value = "";
+            document.getElementById("acc-token").value = "";
+            loadState();
+          } else {
+            alert(`Error: ${response.error}`);
+          }
+        },
+      );
+    });
+
+  // Disconnect active session
+  document
+    .getElementById("btn-disconnect")
+    .addEventListener("click", disconnectAccountSession);
+
+  // Toggle Sync from Dashboard button
+  document
+    .getElementById("btn-toggle-sync-active")
+    .addEventListener("click", () => {
+      const newEnabled = !currentSyncEnabled;
+      chrome.runtime.sendMessage(
+        { type: "TOGGLE_SYNC", enabled: newEnabled },
+        (response) => {
+          if (response && response.success) {
+            currentSyncEnabled = newEnabled;
+            document.getElementById("setting-sync-toggle").checked = newEnabled;
+            updateSyncButtonState();
+            loadState();
+          }
+        },
+      );
+    });
+
+  // Toggle Sync from Settings checkbox
+  document
+    .getElementById("setting-sync-toggle")
+    .addEventListener("change", (e) => {
+      const enabled = e.target.checked;
+      chrome.runtime.sendMessage(
+        { type: "TOGGLE_SYNC", enabled },
+        (response) => {
+          if (response && response.success) {
+            currentSyncEnabled = enabled;
+            updateSyncButtonState();
+            loadState();
+          }
+        },
+      );
+    });
+
+  // Add event listeners for settings inputs
+  document
+    .getElementById("setting-interval")
+    .addEventListener("change", saveSettings);
+  document
+    .getElementById("setting-show-artist")
+    .addEventListener("change", saveSettings);
+  document
+    .getElementById("setting-session-reset")
+    .addEventListener("change", saveSettings);
+  document
+    .getElementById("setting-romaji-toggle")
+    .addEventListener("change", saveSettings);
+  document
+    .getElementById("setting-translation-lang")
+    .addEventListener("change", () => {
+      updateTranslationModeVisibility();
+      saveSettings();
+    });
+  document
+    .getElementById("setting-translation-mode")
+    .addEventListener("change", saveSettings);
+  document
+    .getElementById("setting-display-mode")
+    .addEventListener("change", saveSettings);
+  document.getElementById("setting-emoji").addEventListener("change", (e) => {
+    const customInput = document.getElementById("setting-emoji-custom");
+    if (e.target.value === "custom") {
+      customInput.style.display = "block";
+      customInput.focus();
+    } else {
+      customInput.style.display = "none";
+      saveSettings();
+    }
+  });
+  document
+    .getElementById("setting-emoji-custom")
+    .addEventListener("change", saveSettings);
+  document
+    .getElementById("setting-emoji-custom")
+    .addEventListener("blur", saveSettings);
+  document
+    .getElementById("setting-source-spotify")
+    .addEventListener("change", saveSettings);
+  document
+    .getElementById("setting-source-ytmusic")
+    .addEventListener("change", saveSettings);
+  document
+    .getElementById("setting-source-youtube")
+    .addEventListener("change", saveSettings);
+
+  // Broken cover URL -> first retry the smaller YouTube thumbnail
+  // (maxresdefault 404s on some videos), then fall back to the glass-note tile.
+  const coverImgEl = document.getElementById("track-cover");
+  if (coverImgEl) {
+    coverImgEl.addEventListener("error", () => {
+      const src = coverImgEl.getAttribute("src") || "";
+      if (src.includes("maxresdefault")) {
+        coverImgEl.src = src.replace("maxresdefault", "hqdefault");
+        return;
+      }
+      document.getElementById("cover-container")?.classList.remove("has-cover");
+    });
+  }
+
+  const prevBtnEl = document.getElementById("btn-prev");
+  if (prevBtnEl)
+    prevBtnEl.addEventListener("click", () => sendMediaControl("previous"));
+  const playPauseBtnEl = document.getElementById("btn-play-pause");
+  if (playPauseBtnEl)
+    playPauseBtnEl.addEventListener("click", () => sendMediaControl("toggle"));
+  const nextBtnEl = document.getElementById("btn-next");
+  if (nextBtnEl)
+    nextBtnEl.addEventListener("click", () => sendMediaControl("next"));
+}
+
+// Pin / Unpin Always-on-Top Floating Lyrics Box
+const pinLyricsBtn = NEEDS_HEADER
+  ? document.getElementById("btn-pin-lyrics")
+  : null;
 if (pinLyricsBtn) {
   pinLyricsBtn.addEventListener("click", () => {
     const tabId = latestSong && latestSong.tabId ? latestSong.tabId : null;
@@ -1768,7 +1632,7 @@ if (pinLyricsBtn) {
       if (!chrome.runtime.lastError && nativeRes && nativeRes.success) {
         isPipActive = true;
         updatePinButtonState();
-        if (!window.location.search.includes("panel=1")) {
+        if (!PANEL_MODE) {
           window.close();
         }
         return;
@@ -1778,29 +1642,51 @@ if (pinLyricsBtn) {
   });
 }
 
-// Clear logs console
-document.getElementById("btn-clear-logs").addEventListener("click", () => {
-  chrome.runtime.sendMessage({ type: "CLEAR_LOGS" }, (response) => {
-    if (response && response.success) {
-      document.getElementById("log-console").innerHTML =
-        '<div class="log-item info"><span class="log-time">--:--:--</span><span class="log-text">Activity log cleared.</span></div>';
+// Pause hidden floating panel iframes and refresh cleanly when shown again
+if (PANEL_MODE) {
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const data = event.data;
+    if (!data || data.type !== "PANEL_VISIBILITY") return;
+    const nextVisible = !!data.visible;
+    if (nextVisible === isPanelVisible) return;
+    isPanelVisible = nextVisible;
+    if (isPanelVisible) {
+      if (NEEDS_MAIN) {
+        chrome.runtime.sendMessage({ type: "PING_PLAYER" }, () => {
+          void chrome.runtime.lastError;
+        });
+      }
+      loadState();
+    } else {
+      syncWaveAnimationState();
     }
   });
-});
+}
 
 // Listen to runtime messages for real-time UI updates
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  switch (message.type) {
-    case "LOGS_UPDATED":
-      renderLogs(message.logs);
-      break;
-    case "PIP_STATE_CHANGED":
+  if (!isPanelVisible) {
+    if (message.type === "PIP_STATE_CHANGED" && NEEDS_HEADER) {
       isPipActive = !!message.active;
       updatePinButtonState();
+    }
+    return;
+  }
+
+  switch (message.type) {
+    case "PIP_STATE_CHANGED":
+      if (NEEDS_HEADER) {
+        isPipActive = !!message.active;
+        updatePinButtonState();
+      }
       break;
     case "SONG_UPDATED":
       latestSong = message.currentSong || null;
-      updateNowPlaying(latestSong);
+      if (NEEDS_HEADER || NEEDS_MAIN) {
+        updateNowPlaying(latestSong);
+      }
+      if (!NEEDS_LYRICS) break;
       if (!message.currentSong || message.songChanged) {
         chrome.runtime.sendMessage({ type: "GET_STATE" }, (response) => {
           if (response) {
@@ -1841,6 +1727,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       break;
     case "LYRICS_LOADED":
+      if (!NEEDS_LYRICS) break;
       latestLyricsState = message.lyricsState || null;
       if (latestSong && latestLyricsState && latestLyricsState.syncedLyrics) {
         latestActiveLyric = computeLiveSyncedLyric(
@@ -1851,6 +1738,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       updateLyricsUI(latestActiveLyric, latestLyricsState);
       break;
     case "LYRIC_CHANGED": {
+      if (!NEEDS_LYRICS) break;
       const incoming = message.activeLyric || null;
       if (!latestLyricsState) {
         latestActiveLyric = incoming;
@@ -1898,33 +1786,44 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-// Smooth 150ms foreground ticker so synced lyrics advance on the exact millisecond while Popup is open
-setInterval(() => {
-  if (!PANEL_MODE || PANEL_PART === "main") {
-    updateProgress(latestSong);
-  }
-  if (PANEL_MODE && PANEL_PART !== "lyrics") return;
-  // The ticker advances the displayed lyric even while Discord sync is paused.
-  if (!latestSong || latestSong.paused) return;
-  if (!latestLyricsState || !latestLyricsState.syncedLyrics) return;
+// Smooth 150ms foreground ticker so progress timestamps & synced lyrics stay accurate while visible
+if (NEEDS_MAIN || NEEDS_LYRICS) {
+  setInterval(() => {
+    if (!isPanelVisible) return;
+    if (
+      NEEDS_MAIN &&
+      latestSong &&
+      !latestSong.paused &&
+      !isScrubbingWave &&
+      (!dashboardPaneEl || dashboardPaneEl.classList.contains("active"))
+    ) {
+      updateProgress(latestSong);
+    }
+    if (!NEEDS_LYRICS) return;
+    // The ticker advances the displayed lyric even while Discord sync is paused.
+    if (!latestSong || latestSong.paused) return;
+    if (!latestLyricsState || !latestLyricsState.syncedLyrics) return;
 
-  const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
-  if (!liveLyric) return;
+    const liveLyric = computeLiveSyncedLyric(latestSong, latestLyricsState);
+    if (!liveLyric) return;
 
-  if (
-    !latestActiveLyric ||
-    latestActiveLyric.index !== liveLyric.index ||
-    latestActiveLyric.text !== liveLyric.text
-  ) {
-    latestActiveLyric = liveLyric;
-    updateLyricsUI(latestActiveLyric, latestLyricsState);
-  }
-}, 150);
+    if (
+      !latestActiveLyric ||
+      latestActiveLyric.index !== liveLyric.index ||
+      latestActiveLyric.text !== liveLyric.text
+    ) {
+      latestActiveLyric = liveLyric;
+      updateLyricsUI(latestActiveLyric, latestLyricsState);
+    }
+  }, 150);
+}
 
 // Request immediate fresh player position & load initial state on open
 document.addEventListener("DOMContentLoaded", () => {
-  chrome.runtime.sendMessage({ type: "PING_PLAYER" }, () => {
-    void chrome.runtime.lastError;
-  });
+  if (NEEDS_MAIN) {
+    chrome.runtime.sendMessage({ type: "PING_PLAYER" }, () => {
+      void chrome.runtime.lastError;
+    });
+  }
   loadState();
 });

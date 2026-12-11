@@ -1,5 +1,3 @@
-import EventEmitter from './event-emitter.js';
-
 /**
  * DiscordStatus — Updates Discord Custom Status via the undocumented user API.
  * 
@@ -7,15 +5,13 @@ import EventEmitter from './event-emitter.js';
  * This is against Discord's Terms of Service and may result in account termination.
  * Use at your own risk.
  */
-export default class DiscordStatus extends EventEmitter {
+export default class DiscordStatus {
   constructor() {
-    super();
     this._token = null;
     this._lastUpdate = 0;
     this._minInterval = 10000; // Minimum 10 seconds between updates (rate limit safety)
     this._pendingUpdate = null;
     this._pendingTimer = null;
-    this._connected = false;
     this._apiBase = 'https://discord.com/api/v9';
     this._statusCleared = false;
     this._epoch = 0;              // Incremented on every clear; stale sends are dropped
@@ -31,7 +27,6 @@ export default class DiscordStatus extends EventEmitter {
    */
   setToken(token) {
     this._token = token;
-    this._connected = false;
     this._statusCleared = false;
     this._stopRefresh();
     this._current = null;
@@ -69,7 +64,6 @@ export default class DiscordStatus extends EventEmitter {
       }
 
       const user = await response.json();
-      this._connected = true;
 
       return {
         success: true,
@@ -113,15 +107,8 @@ export default class DiscordStatus extends EventEmitter {
     const timeSinceLastUpdate = now - this._lastUpdate;
 
     if (timeSinceLastUpdate < this._minInterval) {
-      // If there was already a pending update, notify that it was superseded/skipped
-      if (this._pendingUpdate && this._pendingUpdate.text !== statusText) {
-        this.emit('status-discarded', { text: this._pendingUpdate.text });
-      }
-
       // Queue the update for later
       this._pendingUpdate = { text: statusText, emoji: normalizedEmoji };
-      
-      this.emit('status-queued', { text: statusText });
       
       if (!this._pendingTimer) {
         const delay = this._minInterval - timeSinceLastUpdate;
@@ -223,23 +210,17 @@ export default class DiscordStatus extends EventEmitter {
           }
         }
 
-        const result = { success: false, error: `HTTP ${response.status}`, text: text };
-        if (!isRefresh) this.emit('status-updated', result);
-        return result;
+        return { success: false, error: `HTTP ${response.status}`, text: text };
       }
 
       console.log(`[DiscordStatus] Status ${isRefresh ? 'refreshed' : 'updated'}: ${text}`);
       this._statusCleared = false;
       this._current = { text, emoji };
       if (!this._refreshTimer) this._startRefresh();
-      const result = { success: true, text: text };
-      if (!isRefresh) this.emit('status-updated', result);
-      return result;
+      return { success: true, text: text };
     } catch (err) {
       console.error('[DiscordStatus] Update error:', err.message);
-      const result = { success: false, error: err.message, text: text };
-      if (!isRefresh) this.emit('status-updated', result);
-      return result;
+      return { success: false, error: err.message, text: text };
     }
   }
 

@@ -23,6 +23,8 @@
     } catch (_) {}
   }
 
+  const IS_MEDIA_SITE = /(^|\.)(spotify\.com|youtube\.com)$/i.test(window.location.hostname);
+
   let lastState = {
     title: '',
     artist: '',
@@ -41,7 +43,6 @@
   let cachedTimedLines = [];
   let cachedSyncedRaw = null;
   let cachedActiveLyric = null;
-  let cachedSyncEnabled = true;
   let cachedPipBounds = { width: 400, height: 148 };
   let cachedPanelBounds = null; // { left, top } once the panel was dragged; null = top-right default
 
@@ -131,20 +132,24 @@
   function initStorageSync() {
     if (!chrome.storage?.local) return;
     try {
-      chrome.storage.local.get(['lyricsState', 'activeLyric', 'syncEnabled', 'pipBounds', 'panelBounds'], (data) => {
+      const keys = IS_MEDIA_SITE
+        ? ['lyricsState', 'activeLyric', 'pipBounds', 'panelBounds']
+        : ['panelBounds'];
+      chrome.storage.local.get(keys, (data) => {
         if (chrome.runtime.lastError || !data) return;
-        cachedLyricsState = data.lyricsState || null;
-        cachedActiveLyric = data.activeLyric || null;
-        cachedSyncEnabled = data.syncEnabled !== false;
-        if (data.pipBounds) {
-          cachedPipBounds = clampBounds(data.pipBounds);
+        if (IS_MEDIA_SITE) {
+          cachedLyricsState = data.lyricsState || null;
+          cachedActiveLyric = data.activeLyric || null;
+          if (data.pipBounds) {
+            cachedPipBounds = clampBounds(data.pipBounds);
+          }
+          refreshCachedTimedLines();
+          if (isPiPOpen()) renderPiPLyrics();
         }
         if (data.panelBounds) {
           cachedPanelBounds = data.panelBounds;
           if (panelHost) applyPanelBounds(panelHost);
         }
-        refreshCachedTimedLines();
-        if (isPiPOpen()) renderPiPLyrics();
       });
 
       chrome.storage.onChanged.addListener(onStorageChanged);
@@ -153,6 +158,11 @@
 
   function onStorageChanged(changes, area) {
     if (area !== 'local') return;
+    if ('panelBounds' in changes && changes.panelBounds.newValue) {
+      cachedPanelBounds = changes.panelBounds.newValue;
+      if (panelHost && !panelDrag) applyPanelBounds(panelHost);
+    }
+    if (!IS_MEDIA_SITE) return;
     if ('lyricsState' in changes) {
       cachedLyricsState = changes.lyricsState.newValue || null;
       refreshCachedTimedLines();
@@ -160,15 +170,8 @@
     if ('activeLyric' in changes) {
       cachedActiveLyric = changes.activeLyric.newValue || null;
     }
-    if ('syncEnabled' in changes) {
-      cachedSyncEnabled = changes.syncEnabled.newValue !== false;
-    }
     if ('pipBounds' in changes && changes.pipBounds.newValue) {
       cachedPipBounds = clampBounds(changes.pipBounds.newValue);
-    }
-    if ('panelBounds' in changes && changes.panelBounds.newValue) {
-      cachedPanelBounds = changes.panelBounds.newValue;
-      if (panelHost && !panelDrag) applyPanelBounds(panelHost);
     }
     if (isPiPOpen()) renderPiPLyrics();
   }
@@ -476,7 +479,7 @@
   // 1) Media Session artwork (the player's own art — Spotify, YT Music, YouTube)
   // 2) The player bar's cover <img> per site
   // 3) YouTube video thumbnail (no album art exists for plain videos)
-  function scrapeCover() {
+  function scrapeCover(media = null) {
     try {
       const art = navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.artwork;
       if (art && art.length) {
@@ -491,8 +494,8 @@
     // The video element's poster is the video thumbnail — reliable on YouTube
     // / YT Music even when Media Session and the player-bar img both miss.
     try {
-      const media = getMediaElement();
-      if (media && media.poster && !media.poster.startsWith('data:')) return media.poster;
+      const m = media || getMediaElement();
+      if (m && m.poster && !m.poster.startsWith('data:')) return m.poster;
     } catch (_) {}
     const host = window.location.hostname;
     if (host.includes('open.spotify.com')) {
@@ -825,7 +828,7 @@
   function computeCurrentPiPLines() {
     const media = getMediaElement();
     const { title, artist } = scrapeMetadata();
-    const cover = scrapeCover();
+    const cover = scrapeCover(media);
     const timing = scrapePlaybackTiming(media);
 
     const currentSongKey = title ? `${title}\u0000${artist || ''}` : '';
@@ -1231,8 +1234,8 @@
   const PANEL_PART_HEIGHTS = { header: 54, main: 250, lyrics: 180 };
   const PANEL_PARTS = ['header', 'main', 'lyrics'];
   let panelHost = null;
-  let panelShadow = null;
   let panelOpen = false;
+  let panelTabIsDashboard = true;
   let panelDrag = null;
   let panelFrames = {}; // part -> iframe element
   let panelCards = {};  // part -> glass wrapper div
@@ -1409,6 +1412,13 @@
 
       const lyricsCard = panelCards.lyrics;
       const showLyrics = data.tab === 'tab-dashboard';
+      panelTabIsDashboard = showLyrics;
+      try {
+        panelFrames.lyrics?.contentWindow?.postMessage(
+          { type: 'PANEL_VISIBILITY', visible: panelOpen && showLyrics },
+          '*'
+        );
+      } catch (_) {}
 
       if (showLyrics && lyricsCard) {
         const targetLyricsH = panelHeights.lyrics || PANEL_PART_HEIGHTS.lyrics;
@@ -1504,6 +1514,14 @@
       frame.dataset.part = part;
       frame.style.height = initH + 'px';
       frame.src = chrome.runtime.getURL(`popup/popup.html?panel=1&part=${part}`);
+      frame.addEventListener('load', () => {
+        const visible = part === 'lyrics' ? (panelOpen && panelTabIsDashboard) : panelOpen;
+        if (!visible) {
+          try {
+            frame.contentWindow?.postMessage({ type: 'PANEL_VISIBILITY', visible: false }, '*');
+          } catch (_) {}
+        }
+      });
 
       viewport.appendChild(frame);
       card.appendChild(viewport);
@@ -1517,28 +1535,38 @@
     shadow.appendChild(wrap);
     (document.body || document.documentElement).appendChild(host);
     panelHost = host;
-    panelShadow = shadow;
+    panelTabIsDashboard = true;
     window.addEventListener('message', onPanelMessage);
   }
 
-  function isPanelOpen() {
-    return !!(panelOpen && panelHost && panelHost.isConnected);
+  function notifyPanelVisibility(visible) {
+    for (const [part, frame] of Object.entries(panelFrames)) {
+      const partVisible = part === 'lyrics' ? (visible && panelTabIsDashboard) : visible;
+      try {
+        frame.contentWindow?.postMessage({ type: 'PANEL_VISIBILITY', visible: partVisible }, '*');
+      } catch (_) {}
+    }
   }
 
   function togglePanel() {
-    if (!panelHost) createPanel();
+    const wasCreated = !panelHost;
+    if (wasCreated) createPanel();
     panelOpen = !panelOpen;
     panelHost.style.display = panelOpen ? 'block' : 'none';
+    if (!wasCreated) notifyPanelVisibility(panelOpen);
     return panelOpen;
   }
 
   function hidePanel() {
+    if (!panelOpen) return;
     panelOpen = false;
     if (panelHost) panelHost.style.display = 'none';
+    notifyPanelVisibility(false);
   }
 
   function destroyPanel() {
     panelOpen = false;
+    panelTabIsDashboard = true;
     panelDrag = null;
     window.removeEventListener('message', onPanelMessage);
     for (const id of Object.values(frameShrinkTimers)) clearTimeout(id);
@@ -1554,7 +1582,6 @@
     if (panelHost) {
       panelHost.remove();
       panelHost = null;
-      panelShadow = null;
     }
   }
 
@@ -1635,7 +1662,6 @@
       return;
     }
 
-    const media = getMediaElement();
     const { title, artist } = scrapeMetadata();
 
     if (!title) {
@@ -1646,10 +1672,11 @@
       return;
     }
 
+    const media = getMediaElement();
     const timing = scrapePlaybackTiming(media);
     if (timing.isAd) return;
 
-    const cover = scrapeCover();
+    const cover = scrapeCover(media);
 
     const paused = timing.paused;
     let position = timing.position;
@@ -1707,17 +1734,6 @@
         }
       });
     }
-  }
-
-function clickFirst(...selectors) {
-    for (const sel of selectors) {
-      const el = document.querySelector(sel);
-      if (el) {
-        el.click();
-        return true;
-      }
-    }
-    return false;
   }
 
   // Search open shadow roots (YT Music's player-bar buttons live inside
@@ -1880,11 +1896,13 @@ function clickFirst(...selectors) {
     cleanup();
   }
 
-  document.addEventListener('play', onMediaStateEvent, true);
-  document.addEventListener('pause', onMediaStateEvent, true);
-  document.addEventListener('seeked', onMediaStateEvent, true);
-  document.addEventListener('loadedmetadata', onMediaStateEvent, true);
-  document.addEventListener('timeupdate', onTimeUpdateEvent, true);
+  if (IS_MEDIA_SITE) {
+    document.addEventListener('play', onMediaStateEvent, true);
+    document.addEventListener('pause', onMediaStateEvent, true);
+    document.addEventListener('seeked', onMediaStateEvent, true);
+    document.addEventListener('loadedmetadata', onMediaStateEvent, true);
+    document.addEventListener('timeupdate', onTimeUpdateEvent, true);
+  }
   window.addEventListener('pagehide', onPageHide);
 
   // Named (not anonymous) so cleanup() can remove it. A re-injected
@@ -1906,7 +1924,7 @@ function clickFirst(...selectors) {
     }
 
     if (message.type === 'REQUEST_PLAYER_STATE') {
-      updateState(true);
+      if (IS_MEDIA_SITE) updateState(true);
       sendResponse({ ok: true });
       return false;
     }
@@ -1941,8 +1959,10 @@ function clickFirst(...selectors) {
   } catch (_) {}
 
   initStorageSync();
-  updateState(true);
-  pollIntervalId = setInterval(() => updateState(false), 500);
+  if (IS_MEDIA_SITE) {
+    updateState(true);
+    pollIntervalId = setInterval(() => updateState(false), 500);
+  }
 
   console.log('[Vireo] Content script active on:', window.location.hostname);
 })();

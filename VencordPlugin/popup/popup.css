@@ -2,7 +2,6 @@
 
 :root {
   /* Glassmorphism — warm paper, ink black, one brick-red accent (v4, no purple) */
-  --bg-app: #e9e4f7;
   --bg-surface: rgba(255, 255, 255, 0.6);
   --bg-surface-raised: rgba(255, 255, 255, 0.8);
   --bg-surface-recessed: rgba(20, 20, 20, 0.05);
@@ -26,15 +25,9 @@
 
   /* Single colour accent — brick red */
   --accent-red: #d93a2b;
-  --accent-red-bg: rgba(217, 58, 43, 0.08);
-  --accent-red-border: rgba(217, 58, 43, 0.28);
 
   /* Restrained Semantic Accents (light-background values) */
   --status-online: #1d9e4b;
-  --status-online-bg: rgba(29, 158, 75, 0.12);
-  --status-online-border: rgba(29, 158, 75, 0.3);
-  --status-warning: #a16207;
-  --status-danger: #b91c1c;
   --status-danger-text: #b91c1c;
   --status-danger-bg: rgba(185, 28, 28, 0.08);
   --status-danger-border: rgba(185, 28, 28, 0.25);
@@ -113,7 +106,6 @@ body.panel-mode {
    white 0.9 border and white inset highlight). */
 body.panel-mode .now-playing-card,
 body.panel-mode .lyrics-card,
-body.panel-mode .log-card,
 body.panel-mode .account-card,
 body.panel-mode .settings-card {
   border-color: rgba(255, 255, 255, 0.30);
@@ -236,11 +228,6 @@ body.panel-mode .switch-slider::before {
   background-color: rgba(255, 255, 255, 0.85);
 }
 
-/* Synced badge: dark green text is unreadable on dark glass. */
-body.panel-mode .badge.synced {
-  color: #4ade80;
-}
-
 /* Token modal: a big white box would break the glass. */
 body.panel-mode .modal-card {
   background: rgba(20, 20, 20, 0.85);
@@ -258,12 +245,10 @@ body.panel-mode .modal-card {
    iframe's (and a drop shadow would be clipped by the iframe edge). */
 body.panel-mode[data-panel-part="header"] main.app-content { display: none; }
 body.panel-mode[data-panel-part="main"] .app-header { display: none; }
-body.panel-mode[data-panel-part="main"] .lyrics-card,
-body.panel-mode[data-panel-part="main"] .log-card { display: none; }
+body.panel-mode[data-panel-part="main"] .lyrics-card { display: none; }
 body.panel-mode[data-panel-part="lyrics"] .app-header { display: none; }
 body.panel-mode[data-panel-part="lyrics"] .app-tabs { display: none; }
-body.panel-mode[data-panel-part="lyrics"] .now-playing-card,
-body.panel-mode[data-panel-part="lyrics"] .log-card { display: none; }
+body.panel-mode[data-panel-part="lyrics"] .now-playing-card { display: none; }
 body.panel-mode[data-panel-part="lyrics"] #tab-accounts,
 body.panel-mode[data-panel-part="lyrics"] #tab-settings { display: none; }
 
@@ -276,7 +261,6 @@ body.panel-mode[data-panel-part] .app-header,
 body.panel-mode[data-panel-part] main.app-content .app-tabs,
 body.panel-mode[data-panel-part] main.app-content .now-playing-card,
 body.panel-mode[data-panel-part] main.app-content .lyrics-card,
-body.panel-mode[data-panel-part] main.app-content .log-card,
 body.panel-mode[data-panel-part] main.app-content .account-card,
 body.panel-mode[data-panel-part] main.app-content .settings-card {
   background: transparent;
@@ -598,7 +582,6 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
 
 .now-playing-card,
 .lyrics-card,
-.log-card,
 .account-card,
 .settings-card {
   background: var(--bg-surface);
@@ -639,15 +622,6 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
   line-height: 1;
   color: #d93a2b;
   font-weight: 700;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .track-details {
@@ -758,12 +732,6 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
   margin-bottom: 10px;
 }
 
-.card-header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .card-title {
   font-size: 12px;
   font-weight: 600;
@@ -808,22 +776,6 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
 .pin-lyrics-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-
-.badge {
-  font-size: 10px;
-  font-weight: 500;
-  padding: 2px 7px;
-  background: var(--bg-surface-raised);
-  color: var(--text-secondary);
-  border: 1px solid var(--border-default);
-  border-radius: 999px;
-}
-
-.badge.synced {
-  background: var(--status-online-bg);
-  color: #15803d;
-  border-color: var(--status-online-border);
 }
 
 /* Lyrics card: a flex column so the lines area can shrink and scroll inside
@@ -906,10 +858,6 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
   display: none;
 }
 
-
-
-
-/* ================= 3. LOG CONSOLE CARD ================= */
 .text-link-btn {
   background: none;
   border: none;
@@ -923,54 +871,6 @@ main.app-content:has(#tab-settings.active) #tab-settings .settings-card:first-of
 
 .text-link-btn:hover {
   color: var(--text-primary);
-}
-
-.log-console {
-  height: 116px;
-  overflow-y: auto;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  background: var(--bg-surface-recessed);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-default);
-}
-
-.log-item {
-  display: flex;
-  gap: 8px;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.log-time {
-  color: rgba(20, 20, 20, 0.45);
-  flex-shrink: 0;
-  user-select: none;
-}
-
-.log-item.success {
-  color: #15803d;
-}
-
-.log-item.queued {
-  color: #a16207;
-}
-
-.log-item.skipped {
-  color: rgba(20, 20, 20, 0.6);
-}
-
-.log-item.error {
-  color: #b91c1c;
-}
-
-.log-item.info {
-  color: rgba(20, 20, 20, 0.6);
 }
 
 /* ================= TAB 2: ACCOUNTS SECTION ================= */
@@ -1452,15 +1352,6 @@ input:checked + .switch-slider::before {
   background-color: var(--text-inverse);
 }
 
-.switch-toggle.disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.switch-toggle.disabled .switch-slider {
-  cursor: not-allowed;
-}
-
 /* Select & Custom Emoji Input */
 .emoji-select-wrapper {
   display: flex;
@@ -1697,14 +1588,6 @@ input:checked + .switch-slider::before {
   font-weight: 600;
   padding: 4px 10px;
   border-radius: 999px;
-}
-
-/* Log removed from the dashboard UI (kept in DOM — popup.js writes to it unguarded) */
-.log-card {
-  display: none;
-}
-#lyrics-sync-type {
-  display: none;
 }
 
 /* Album cover (68px) — the glass-note tile shows when there is no cover. */
