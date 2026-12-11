@@ -26,3 +26,6 @@
 *.bak-v33
 *.bak-v34
 node_modules/
+
+# Rust overlay build output (cargo check/build artifacts)
+VencordPlugin/overlay/native-rust/target/
