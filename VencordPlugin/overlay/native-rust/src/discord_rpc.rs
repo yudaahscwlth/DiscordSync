@@ -50,9 +50,8 @@ const RATE_WINDOW: Duration = Duration::from_millis(20_200);
 
 // Lookahead lyric planner constants.
 const PLAN_HORIZON_MS: f64 = 30_000.0;
-const MAX_STATE_CHARS: usize = 128;
+const MAX_STATE_CHARS: usize = 65; // two visual lines of ~32 chars
 const MAX_DETAILS_CHARS: usize = 128;
-const MAX_ASSET_TEXT_CHARS: usize = 128;
 const MAX_IMAGE_URL_BYTES: usize = 256;
 const MAX_BUTTON_URL_BYTES: usize = 512;
 const MAX_PACK_LINES: usize = 4;
@@ -675,6 +674,69 @@ fn format_details(title: &str, artist: &str) -> String {
         .unwrap_or_else(|| "Unknown Track".to_string())
 }
 
+/// Discord's activity card truncates each text line at roughly 32 characters
+/// (card width, not the 128-char field limit). The lyric therefore renders
+/// across two lines: `state` plus the `large_text` line under it, split at a
+/// word boundary. Owner decision 2026-12-26: title—artist stays the bold
+/// first line, lyric takes lines two and three, album line removed.
+const LYRIC_LINE_CHARS: usize = 32;
+
+fn split_lyric_lines(text: &str) -> (String, Option<String>) {
+    let total = text.chars().count();
+    if total <= LYRIC_LINE_CHARS {
+        return (text.to_string(), None);
+    }
+    // Aim for balanced lines when the whole lyric fits two lines;
+    // otherwise fill the first line and let the second truncate.
+    let target = if total <= LYRIC_LINE_CHARS * 2 {
+        total / 2
+    } else {
+        LYRIC_LINE_CHARS
+    };
+    let mut best: Option<usize> = None; // byte index of the split space
+    for (byte_idx, ch) in text.char_indices() {
+        if ch != ' ' {
+            continue;
+        }
+        let char_idx = text[..byte_idx].chars().count();
+        if char_idx == 0 || char_idx > LYRIC_LINE_CHARS {
+            continue;
+        }
+        let rest = total - char_idx - 1;
+        if rest == 0 || rest > LYRIC_LINE_CHARS && total <= LYRIC_LINE_CHARS * 2 {
+            continue;
+        }
+        match best {
+            None => best = Some(byte_idx),
+            Some(prev) => {
+                let prev_idx = text[..prev].chars().count();
+                if char_idx.abs_diff(target) < prev_idx.abs_diff(target) {
+                    best = Some(byte_idx);
+                }
+            }
+        }
+    }
+    match best {
+        Some(byte_idx) => {
+            // Packed lines join with " · "; never leave the separator dangling
+            // at the end of line one or the start of line two.
+            let line1 = text[..byte_idx]
+                .trim_end()
+                .trim_end_matches('·')
+                .trim_end()
+                .to_string();
+            let line2_raw = text[byte_idx + 1..]
+                .trim_start()
+                .trim_start_matches('·')
+                .trim_start();
+            let line2 = sanitize_discord_field(line2_raw, LYRIC_LINE_CHARS)
+                .unwrap_or_else(|| line2_raw.to_string());
+            (line1, Some(line2))
+        }
+        None => (text.to_string(), None),
+    }
+}
+
 fn format_state_text(lines: &[String], fallback_title: &str) -> String {
     let joined = lines
         .iter()
@@ -707,13 +769,24 @@ fn serialize_set_activity(
     let pos_ms = track.estimated_pos_ms(now);
     let now_ms = now_epoch_ms();
 
+    // Two-line lyric: state carries line one, large_text the continuation.
+    // large_text only renders with a cover image, so without one the full
+    // lyric stays in state and truncates as before.
+    let cover = track.cover.trim();
+    let has_cover = is_valid_https_url(cover, MAX_IMAGE_URL_BYTES);
+    let (state_line, lyric_cont) = if has_cover {
+        split_lyric_lines(state_text)
+    } else {
+        (state_text.to_string(), None)
+    };
+
     let mut out = String::with_capacity(512);
     out.push_str("{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":");
     out.push_str(&pid.to_string());
     out.push_str(",\"activity\":{\"type\":2,\"status_display_type\":2,\"details\":");
     push_json_str(&mut out, &details);
     out.push_str(",\"state\":");
-    push_json_str(&mut out, state_text);
+    push_json_str(&mut out, &state_line);
 
     // Timestamps so Discord renders the live progress bar.
     if track.duration_ms > 0 {
@@ -733,20 +806,14 @@ fn serialize_set_activity(
     }
 
     // Assets (only when cover is a valid https URL within Discord's 256-byte limit).
-    let cover = track.cover.trim();
-    if is_valid_https_url(cover, MAX_IMAGE_URL_BYTES) {
+    // large_text is the lyric continuation line, not the album (owner
+    // decision 2026-12-26: album line removed, lyric uses both lower lines).
+    if has_cover {
         out.push_str(",\"assets\":{\"large_image\":");
         push_json_str(&mut out, cover);
-        let large_text_src = if !track.album.trim().is_empty() {
-            track.album.as_str()
-        } else if !track.artist.trim().is_empty() {
-            track.artist.as_str()
-        } else {
-            track.title.as_str()
-        };
-        if let Some(large_text) = sanitize_discord_field(large_text_src, MAX_ASSET_TEXT_CHARS) {
+        if let Some(cont) = &lyric_cont {
             out.push_str(",\"large_text\":");
-            push_json_str(&mut out, &large_text);
+            push_json_str(&mut out, cont);
         }
         out.push('}');
     }
