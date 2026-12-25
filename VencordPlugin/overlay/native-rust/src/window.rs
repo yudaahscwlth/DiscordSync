@@ -3,7 +3,7 @@
 
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::core::{s, w, Result, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterClassExW, SendMessageW, SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, TranslateMessage, CS_DBLCLKS, CW_USEDEFAULT, GWLP_USERDATA, HCURSOR, HTCLIENT,
     HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
-    IDC_SIZEWE, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW,
+    IDC_SIZEWE, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
     WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSEXW,
@@ -39,7 +39,7 @@ use crate::bounds::{
     dip_scale, dip_to_px_rect, load_saved_bounds_dip, primary_monitor_dpi, px_rect_to_dip,
     save_bounds_dip, window_dpi,
 };
-use crate::protocol::{self, WM_APP_CLOSE, WM_APP_LYRIC};
+use crate::protocol::{self, WM_APP_CLOSE, WM_APP_HIDE, WM_APP_LYRIC, WM_APP_SHOW};
 use crate::renderer::OverlayRenderer;
 use crate::state::{
     IncomingLyric, OverlayState, CLOSE_BTN_MARGIN_DIP, CLOSE_BTN_SIZE_DIP, CORNER_RADIUS_DIP,
@@ -198,6 +198,7 @@ pub struct WindowApp {
     interaction: Interaction,
     tracking_mouse: bool,
     timer_running: bool,
+    visible: bool,
     last_bounds_save: Option<Instant>,
     bounds_saved_on_close: bool,
 }
@@ -306,6 +307,7 @@ impl WindowApp {
                 interaction: Interaction::None,
                 tracking_mouse: false,
                 timer_running: false,
+                visible: false,
                 last_bounds_save: None,
                 bounds_saved_on_close: false,
             });
@@ -333,6 +335,7 @@ impl WindowApp {
                 app.dpi,
             )
             .ok();
+            app.visible = true;
             app.render();
 
             let _ = ShowWindow(app.hwnd, SW_SHOW);
@@ -521,7 +524,37 @@ impl WindowApp {
         self.save_current_bounds(true);
     }
 
-    fn request_close(&mut self) {
+    fn hide_window(&mut self) {
+        self.visible = false;
+        self.save_current_bounds(true);
+        self.interaction = Interaction::None;
+        self.tracking_mouse = false;
+        unsafe {
+            let _ = ReleaseCapture();
+            if self.timer_running {
+                let _ = KillTimer(self.hwnd, ANIM_TIMER_ID);
+                self.timer_running = false;
+            }
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+        let now = Instant::now();
+        self.state.set_hovered(false, now);
+        self.state.tick(now + Duration::from_secs(1));
+    }
+
+    fn show_window(&mut self) {
+        self.visible = true;
+        self.bounds_saved_on_close = false;
+        self.render();
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOW);
+            enable_host_backdrop(self.hwnd);
+        }
+        self.sync_animation_timer();
+    }
+
+    fn destroy_window(&mut self) {
+        self.visible = false;
         if !self.bounds_saved_on_close {
             self.bounds_saved_on_close = true;
             self.save_current_bounds(true);
@@ -529,6 +562,15 @@ impl WindowApp {
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }
+    }
+
+    fn request_close(&mut self) {
+        if !self.preview_mode && protocol::is_presence_active() {
+            self.hide_window();
+            protocol::notify_overlay_hidden();
+            return;
+        }
+        self.destroy_window();
     }
 
     fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -868,16 +910,39 @@ impl WindowApp {
                     let raw = lparam.0 as *mut IncomingLyric;
                     if !raw.is_null() {
                         let incoming = *Box::from_raw(raw);
-                        self.state
-                            .apply_lyric(incoming, true, self.height_dip(), Instant::now());
-                        self.sync_animation_timer();
-                        self.render();
+                        if self.visible {
+                            self.state.apply_lyric(
+                                incoming,
+                                true,
+                                self.height_dip(),
+                                Instant::now(),
+                            );
+                            self.sync_animation_timer();
+                            self.render();
+                        } else {
+                            self.state.apply_lyric(
+                                incoming,
+                                false,
+                                self.height_dip(),
+                                Instant::now(),
+                            );
+                        }
                     }
                     LRESULT(0)
                 }
 
+                WM_APP_SHOW => {
+                    self.show_window();
+                    LRESULT(0)
+                }
+
+                WM_APP_HIDE => {
+                    self.hide_window();
+                    LRESULT(0)
+                }
+
                 WM_APP_CLOSE => {
-                    self.request_close();
+                    self.destroy_window();
                     LRESULT(0)
                 }
 
@@ -898,10 +963,11 @@ impl WindowApp {
                     if let Some(tip) = self.tooltip_hwnd.take() {
                         let _ = DestroyWindow(tip);
                     }
-                    if !self.preview_mode {
-                        protocol::send_closed_once();
+                    if self.preview_mode {
+                        PostQuitMessage(0);
+                    } else {
+                        protocol::notify_overlay_destroyed();
                     }
-                    PostQuitMessage(0);
                     LRESULT(0)
                 }
 

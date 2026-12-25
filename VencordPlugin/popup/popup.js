@@ -818,6 +818,7 @@ function formatSourceLabel(domain) {
   const d = String(domain || "").toLowerCase();
   if (d.includes("music.youtube.com")) return "YOUTUBE MUSIC";
   if (d.includes("spotify.com")) return "SPOTIFY";
+  if (d.includes("soundcloud.com")) return "SOUNDCLOUD";
   if (d.includes("youtube.com")) return "YOUTUBE";
   return d.replace(/^www\./, "").toUpperCase() || "MEDIA";
 }
@@ -878,7 +879,8 @@ function updateNowPlaying(song) {
     coverContainer.classList.remove("has-cover");
     coverImg.removeAttribute("src");
     title.textContent = "No music detected";
-    artist.textContent = "Play a song on Spotify Web, YT Music, or YouTube";
+    artist.textContent =
+      "Play a song on Spotify Web, YT Music, YouTube, or SoundCloud";
     source.textContent = "NO SONG";
     toggleBtn.disabled = true;
     if (playPauseBtn) {
@@ -1183,6 +1185,10 @@ async function loadState() {
         settings.translationMode || "bilingual";
       document.getElementById("setting-display-mode").value =
         settings.displayMode || "panel";
+      const statusModeSelect = document.getElementById("setting-status-mode");
+      if (statusModeSelect) {
+        statusModeSelect.value = settings.statusMode || "custom";
+      }
       updateTranslationModeVisibility();
       // Load emoji settings
       const currentEmoji = settings.emoji ?? "🎵";
@@ -1199,6 +1205,21 @@ async function loadState() {
         customInput.value = currentEmoji || "";
       }
 
+      // Load Discord RPC Application IDs
+      const appIds = settings.discordAppIds || {};
+      const appIdFields = [
+        ["setting-appid-spotify", appIds.spotify],
+        ["setting-appid-ytmusic", appIds.ytmusic],
+        ["setting-appid-youtube", appIds.youtube],
+        ["setting-appid-soundcloud", appIds.soundcloud],
+        ["setting-appid-default", appIds.default],
+      ];
+      for (const [id, val] of appIdFields) {
+        const el = document.getElementById(id);
+        if (el) el.value = val || "";
+      }
+      validateAppIdInputs();
+
       // Load media sources checkboxes
       document.getElementById("setting-source-spotify").checked =
         settings.sourceSpotify;
@@ -1206,6 +1227,10 @@ async function loadState() {
         settings.sourceYoutubeMusic;
       document.getElementById("setting-source-youtube").checked =
         settings.sourceYoutube;
+      const scToggle = document.getElementById("setting-source-soundcloud");
+      if (scToggle) {
+        scToggle.checked = settings.sourceSoundcloud !== false;
+      }
 
       renderSavedProfiles(response.accounts, response.activeAccount);
     }
@@ -1321,6 +1346,34 @@ function updateTranslationModeVisibility() {
   modeRow.style.display = langSelect.value !== "off" ? "flex" : "none";
 }
 
+const APP_ID_INPUT_IDS = [
+  "setting-appid-spotify",
+  "setting-appid-ytmusic",
+  "setting-appid-youtube",
+  "setting-appid-soundcloud",
+  "setting-appid-default",
+];
+
+function validateAppIdInputs() {
+  let hasInvalid = false;
+  for (const id of APP_ID_INPUT_IDS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const val = el.value.trim();
+    const invalid = val.length > 0 && !/^\d+$/.test(val);
+    el.classList.toggle("invalid", invalid);
+    if (invalid) hasInvalid = true;
+  }
+  const hint = document.getElementById("appid-validation-hint");
+  if (hint) {
+    hint.classList.toggle("is-error", hasInvalid);
+    hint.textContent = hasInvalid
+      ? "Invalid ID: digits only (paste the numeric Application ID from Discord Developer Portal)."
+      : "Numeric Application IDs only (digits, e.g. 123456789012345678).";
+  }
+  return !hasInvalid;
+}
+
 // Save settings to background helper
 function saveSettings() {
   const updateInterval = parseInt(
@@ -1351,8 +1404,23 @@ function saveSettings() {
   const sourceYoutube = document.getElementById(
     "setting-source-youtube",
   ).checked;
+  const sourceSoundcloud =
+    document.getElementById("setting-source-soundcloud")?.checked !== false;
   const displayMode =
     document.getElementById("setting-display-mode")?.value || "panel";
+  const statusMode =
+    document.getElementById("setting-status-mode")?.value || "custom";
+
+  const readAppId = (id) =>
+    (document.getElementById(id)?.value || "").trim();
+  const discordAppIds = {
+    spotify: readAppId("setting-appid-spotify"),
+    ytmusic: readAppId("setting-appid-ytmusic"),
+    youtube: readAppId("setting-appid-youtube"),
+    soundcloud: readAppId("setting-appid-soundcloud"),
+    default: readAppId("setting-appid-default"),
+  };
+  validateAppIdInputs();
 
   const settings = {
     updateInterval,
@@ -1365,7 +1433,10 @@ function saveSettings() {
     sourceSpotify,
     sourceYoutubeMusic,
     sourceYoutube,
+    sourceSoundcloud,
     displayMode,
+    statusMode,
+    discordAppIds,
   };
 
   chrome.runtime.sendMessage(
@@ -1501,6 +1572,9 @@ if (NEEDS_MAIN) {
   document
     .getElementById("setting-display-mode")
     .addEventListener("change", saveSettings);
+  document
+    .getElementById("setting-status-mode")
+    ?.addEventListener("change", saveSettings);
   document.getElementById("setting-emoji").addEventListener("change", (e) => {
     const customInput = document.getElementById("setting-emoji-custom");
     if (e.target.value === "custom") {
@@ -1526,6 +1600,32 @@ if (NEEDS_MAIN) {
   document
     .getElementById("setting-source-youtube")
     .addEventListener("change", saveSettings);
+  document
+    .getElementById("setting-source-soundcloud")
+    ?.addEventListener("change", saveSettings);
+
+  let appIdSaveTimer = null;
+  for (const id of APP_ID_INPUT_IDS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.addEventListener("input", () => {
+      validateAppIdInputs();
+      if (appIdSaveTimer) clearTimeout(appIdSaveTimer);
+      appIdSaveTimer = setTimeout(() => {
+        appIdSaveTimer = null;
+        saveSettings();
+      }, 300);
+    });
+    const flushAppIdSave = () => {
+      if (appIdSaveTimer) {
+        clearTimeout(appIdSaveTimer);
+        appIdSaveTimer = null;
+      }
+      saveSettings();
+    };
+    el.addEventListener("change", flushAppIdSave);
+    el.addEventListener("blur", flushAppIdSave);
+  }
 
   // Broken cover URL -> first retry the smaller YouTube thumbnail
   // (maxresdefault 404s on some videos), then fall back to the glass-note tile.

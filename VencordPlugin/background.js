@@ -47,6 +47,14 @@ chrome.action.onClicked.addListener(async (tab) => {
   }
 });
 
+const DEFAULT_DISCORD_APP_IDS = {
+  spotify: "",
+  ytmusic: "",
+  youtube: "",
+  soundcloud: "",
+  default: "",
+};
+
 const DEFAULT_SETTINGS = {
   updateInterval: 10000,
   showArtist: true,
@@ -54,12 +62,105 @@ const DEFAULT_SETTINGS = {
   sourceSpotify: true,
   sourceYoutubeMusic: true,
   sourceYoutube: true,
+  sourceSoundcloud: true,
   romajiTranslation: true,
   translationLanguage: "off",
   translationMode: "bilingual",
   resetSessionOnClose: true,
   displayMode: "panel",
+  statusMode: "custom",
+  discordAppIds: { ...DEFAULT_DISCORD_APP_IDS },
 };
+
+function sanitizeAppId(value) {
+  const s = String(value ?? "").trim();
+  return /^\d+$/.test(s) ? s : "";
+}
+
+function mergeSettings(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const rawIds =
+    src.discordAppIds && typeof src.discordAppIds === "object"
+      ? src.discordAppIds
+      : {};
+  const statusMode =
+    src.statusMode === "listening" ||
+    src.statusMode === "both" ||
+    src.statusMode === "custom"
+      ? src.statusMode
+      : "custom";
+  return {
+    ...DEFAULT_SETTINGS,
+    ...src,
+    statusMode,
+    discordAppIds: {
+      spotify: String(rawIds.spotify ?? "").trim(),
+      ytmusic: String(rawIds.ytmusic ?? "").trim(),
+      youtube: String(rawIds.youtube ?? "").trim(),
+      soundcloud: String(rawIds.soundcloud ?? "").trim(),
+      default: String(rawIds.default ?? "").trim(),
+    },
+  };
+}
+
+function customStatusEnabled(settings) {
+  return settings.statusMode !== "listening";
+}
+
+function listeningModeEnabled(settings) {
+  return settings.statusMode === "listening" || settings.statusMode === "both";
+}
+
+function inferSongSource(song) {
+  if (!song) return "";
+  if (
+    song.source === "spotify" ||
+    song.source === "ytmusic" ||
+    song.source === "youtube" ||
+    song.source === "soundcloud"
+  ) {
+    return song.source;
+  }
+  const host = String(song.domain || song.url || "").toLowerCase();
+  if (host.includes("music.youtube.com")) return "ytmusic";
+  if (host.includes("spotify.com")) return "spotify";
+  if (host.includes("soundcloud.com")) return "soundcloud";
+  if (host.includes("youtube.com")) return "youtube";
+  return "";
+}
+
+function sanitizedAppIds(settings) {
+  const ids = settings?.discordAppIds || {};
+  return {
+    spotify: sanitizeAppId(ids.spotify),
+    ytmusic: sanitizeAppId(ids.ytmusic),
+    youtube: sanitizeAppId(ids.youtube),
+    soundcloud: sanitizeAppId(ids.soundcloud),
+    default: sanitizeAppId(ids.default),
+  };
+}
+
+function resolveAppIdForSource(settings, source) {
+  const ids = sanitizedAppIds(settings);
+  return (source && ids[source]) || ids.default || "";
+}
+
+function isSourceDisabledForDomain(domain, settings) {
+  const d = String(domain || "").toLowerCase();
+  if (d.includes("spotify.com") && settings.sourceSpotify === false) return true;
+  if (d.includes("music.youtube.com") && settings.sourceYoutubeMusic === false)
+    return true;
+  if (
+    d.includes("youtube.com") &&
+    !d.includes("music.youtube.com") &&
+    settings.sourceYoutube === false
+  ) {
+    return true;
+  }
+  if (d.includes("soundcloud.com") && settings.sourceSoundcloud === false)
+    return true;
+  return false;
+}
 
 function buildDiscordStatusText(lyricObj, song, settings) {
   let baseText = lyricObj?.text || "";
@@ -101,12 +202,203 @@ function songKey(song) {
 }
 
 // ════════════════════════════════════════════════════════════════════════
-// NATIVE WINDOWS 11 ACRYLIC LYRICS OVERLAY (VireoOverlay.exe via Native Messaging)
+// NATIVE HOST (VireoOverlay.exe via Native Messaging — Overlay + Discord RPC)
 // ════════════════════════════════════════════════════════════════════════
 const NATIVE_OVERLAY_HOST = "com.vireo.lyrics_overlay";
-let nativeOverlayPort = null;
+const NATIVE_HOST_RETRY_MS = 60000;
+
+let nativePort = null;
+let nativePortReady = false;
+let nativePortHelloOverlay = false;
+let nativeConnectPromise = null;
 let nativeOverlayOpen = false;
+let nativeOverlayPending = false;
+let nativePresenceActive = false;
+let nativeHostUnavailableUntil = 0;
+
 let lastNativeOverlayPayload = null;
+let lastPresenceConfigSig = null;
+let lastPresenceMeta = null; // { sigNoPos, posMs, sentAt, songKey }
+let lastPresenceCleared = true;
+let presenceSyncQueue = Promise.resolve();
+
+function resetNativePortState() {
+  nativePort = null;
+  nativePortReady = false;
+  nativePortHelloOverlay = false;
+  nativeConnectPromise = null;
+  nativeOverlayOpen = false;
+  nativeOverlayPending = false;
+  lastNativeOverlayPayload = null;
+  lastPresenceConfigSig = null;
+  lastPresenceMeta = null;
+  lastPresenceCleared = true;
+}
+
+function postNativeMessage(msg) {
+  if (!nativePort) return false;
+  try {
+    nativePort.postMessage(msg);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function disconnectNativePort(sendCloseMsg = true) {
+  const port = nativePort;
+  resetNativePortState();
+  if (port) {
+    if (sendCloseMsg) {
+      try {
+        port.postMessage({ type: "close" });
+      } catch (_) {}
+    }
+    try {
+      port.disconnect();
+    } catch (_) {}
+  }
+}
+
+function ensureNativePort({ wantOverlay = false, wantPresence = false } = {}) {
+  if (nativePort) {
+    if (nativePortReady) {
+      return Promise.resolve({ success: true });
+    }
+    if (nativeConnectPromise) {
+      return nativeConnectPromise;
+    }
+  }
+
+  // Avoid silent reconnect spam for headless presence when the host is not registered.
+  // Explicit overlay Pin clicks always attempt a fresh connection.
+  if (!wantOverlay && Date.now() < nativeHostUnavailableUntil) {
+    return Promise.resolve({
+      success: false,
+      unavailable: true,
+      error: "Native host temporarily unavailable.",
+    });
+  }
+
+  if (!chrome.runtime || typeof chrome.runtime.connectNative !== "function") {
+    return Promise.resolve({
+      success: false,
+      unavailable: true,
+      error: "Native Messaging API unavailable",
+    });
+  }
+
+  const connectPromise = new Promise((resolve) => {
+    let settled = false;
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      if (nativeConnectPromise === connectPromise) {
+        nativeConnectPromise = null;
+      }
+      resolve(res);
+    };
+
+    try {
+      const port = chrome.runtime.connectNative(NATIVE_OVERLAY_HOST);
+      nativePort = port;
+      nativePortReady = false;
+      nativePortHelloOverlay = !!wantOverlay;
+      lastNativeOverlayPayload = null;
+      lastPresenceConfigSig = null;
+      lastPresenceMeta = null;
+      lastPresenceCleared = true;
+
+      try {
+        port.postMessage({
+          type: "hello",
+          overlay: !!wantOverlay,
+          presence: !!wantPresence,
+        });
+      } catch (_) {}
+
+      const readyTimer = setTimeout(() => {
+        if (nativePort === port && !settled) {
+          nativePortReady = true;
+          nativeHostUnavailableUntil = 0;
+          finish({ success: true });
+        }
+      }, 450);
+
+      port.onMessage.addListener((msg) => {
+        if (!msg || typeof msg !== "object") return;
+        if (msg.type === "ready") {
+          clearTimeout(readyTimer);
+          if (nativePort === port) {
+            nativePortReady = true;
+            nativeHostUnavailableUntil = 0;
+          }
+          finish({ success: true });
+        } else if (msg.type === "closed") {
+          clearTimeout(readyTimer);
+          if (nativePort === port) {
+            nativeOverlayOpen = false;
+            nativeOverlayPending = false;
+            lastNativeOverlayPayload = null;
+            chrome.runtime
+              .sendMessage({ type: "PIP_STATE_CHANGED", active: false })
+              .catch(() => {});
+            // When presence is off, match legacy behavior and close the port immediately
+            // so a rapid re-Pin spawns a fresh process cleanly.
+            if (!nativePresenceActive) {
+              resetNativePortState();
+              try {
+                port.disconnect();
+              } catch (_) {}
+            }
+          }
+        }
+      });
+
+      port.onDisconnect.addListener(() => {
+        clearTimeout(readyTimer);
+        const errMsg = chrome.runtime.lastError?.message || "";
+        const wasOpen = nativeOverlayOpen;
+        const wasReady = nativePortReady;
+        if (nativePort === port) {
+          resetNativePortState();
+        }
+        if (!wasReady) {
+          nativeHostUnavailableUntil = Date.now() + NATIVE_HOST_RETRY_MS;
+          finish({
+            success: false,
+            unavailable: true,
+            error: errMsg || "Native overlay host not registered.",
+          });
+        } else {
+          finish({
+            success: false,
+            unavailable: true,
+            error: errMsg || "Native host disconnected.",
+          });
+          if (wasOpen) {
+            chrome.runtime
+              .sendMessage({ type: "PIP_STATE_CHANGED", active: false })
+              .catch(() => {});
+          }
+        }
+      });
+    } catch (err) {
+      resetNativePortState();
+      nativeHostUnavailableUntil = Date.now() + NATIVE_HOST_RETRY_MS;
+      finish({
+        success: false,
+        unavailable: true,
+        error: err
+          ? String(err.message || err)
+          : "Failed to connect native overlay",
+      });
+    }
+  });
+
+  nativeConnectPromise = connectPromise;
+  return connectPromise;
+}
 
 function buildNativeOverlayPayload(song, lyricsState, activeLyric) {
   if (!song || !song.title) {
@@ -213,14 +505,14 @@ function buildNativeOverlayPayload(song, lyricsState, activeLyric) {
 }
 
 async function pushStateToNativeOverlay(force = false) {
-  if (!nativeOverlayPort || !nativeOverlayOpen) return;
+  if (!nativePort || !nativeOverlayOpen) return;
   try {
     const data = await chrome.storage.local.get([
       "currentSong",
       "lyricsState",
       "activeLyric",
     ]);
-    if (!nativeOverlayPort || !nativeOverlayOpen) return;
+    if (!nativePort || !nativeOverlayOpen) return;
     const payload = buildNativeOverlayPayload(
       data.currentSong,
       data.lyricsState,
@@ -229,121 +521,312 @@ async function pushStateToNativeOverlay(force = false) {
     const sig = JSON.stringify(payload);
     if (!force && sig === lastNativeOverlayPayload) return;
     lastNativeOverlayPayload = sig;
-    nativeOverlayPort.postMessage(payload);
+    postNativeMessage(payload);
   } catch (_) {}
 }
 
 function closeNativeOverlay() {
-  const port = nativeOverlayPort;
-  nativeOverlayPort = null;
   nativeOverlayOpen = false;
+  nativeOverlayPending = false;
   lastNativeOverlayPayload = null;
-  if (port) {
-    try {
-      port.postMessage({ type: "close" });
-    } catch (_) {}
-    try {
-      port.disconnect();
-    } catch (_) {}
+
+  if (nativePort) {
+    if (nativePresenceActive) {
+      postNativeMessage({ type: "overlay_close" });
+    } else {
+      disconnectNativePort(true);
+    }
   }
+
   chrome.runtime
     .sendMessage({ type: "PIP_STATE_CHANGED", active: false })
     .catch(() => {});
 }
 
-function openNativeOverlay() {
-  if (nativeOverlayPort && nativeOverlayOpen) {
+async function openNativeOverlay() {
+  if (nativePort && nativeOverlayOpen) {
     pushStateToNativeOverlay(true);
-    return Promise.resolve({ success: true, active: true, mode: "native" });
+    return { success: true, active: true, mode: "native" };
   }
 
-  if (!chrome.runtime || typeof chrome.runtime.connectNative !== "function") {
-    return Promise.resolve({
-      success: false,
-      unavailable: true,
-      error: "Native Messaging API unavailable",
-    });
+  if (nativePort && nativePortReady) {
+    nativeOverlayOpen = true;
+    nativeOverlayPending = false;
+    lastNativeOverlayPayload = null;
+    postNativeMessage({ type: "overlay_open" });
+    pushStateToNativeOverlay(true);
+    chrome.runtime
+      .sendMessage({ type: "PIP_STATE_CHANGED", active: true })
+      .catch(() => {});
+    return { success: true, active: true, mode: "native" };
   }
 
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (res) => {
-      if (settled) return;
-      settled = true;
-      resolve(res);
-    };
+  nativeOverlayPending = true;
+  const hadExistingPort = !!nativePort;
+  const res = await ensureNativePort({
+    wantOverlay: true,
+    wantPresence: nativePresenceActive,
+  });
 
-    try {
-      const port = chrome.runtime.connectNative(NATIVE_OVERLAY_HOST);
-      nativeOverlayPort = port;
-      lastNativeOverlayPayload = null;
-
-      const readyTimer = setTimeout(() => {
-        if (nativeOverlayPort === port && !settled) {
-          nativeOverlayOpen = true;
-          pushStateToNativeOverlay(true);
-          chrome.runtime
-            .sendMessage({ type: "PIP_STATE_CHANGED", active: true })
-            .catch(() => {});
-          finish({ success: true, active: true, mode: "native" });
-        }
-      }, 450);
-
-      port.onMessage.addListener((msg) => {
-        if (!msg || typeof msg !== "object") return;
-        if (msg.type === "ready") {
-          clearTimeout(readyTimer);
-          nativeOverlayOpen = true;
-          pushStateToNativeOverlay(true);
-          chrome.runtime
-            .sendMessage({ type: "PIP_STATE_CHANGED", active: true })
-            .catch(() => {});
-          finish({ success: true, active: true, mode: "native" });
-        } else if (msg.type === "closed") {
-          clearTimeout(readyTimer);
-          if (nativeOverlayPort === port) {
-            nativeOverlayPort = null;
-            nativeOverlayOpen = false;
-            lastNativeOverlayPayload = null;
-            chrome.runtime
-              .sendMessage({ type: "PIP_STATE_CHANGED", active: false })
-              .catch(() => {});
-          }
-        }
-      });
-
-      port.onDisconnect.addListener(() => {
-        clearTimeout(readyTimer);
-        const errMsg = chrome.runtime.lastError?.message || "";
-        const wasOpen = nativeOverlayOpen;
-        if (nativeOverlayPort === port) {
-          nativeOverlayPort = null;
-          nativeOverlayOpen = false;
-          lastNativeOverlayPayload = null;
-        }
-        if (!settled) {
-          finish({
-            success: false,
-            unavailable: true,
-            error: errMsg || "Native overlay host not registered.",
-          });
-        } else if (wasOpen) {
-          chrome.runtime
-            .sendMessage({ type: "PIP_STATE_CHANGED", active: false })
-            .catch(() => {});
-        }
-      });
-    } catch (err) {
-      nativeOverlayPort = null;
-      nativeOverlayOpen = false;
-      lastNativeOverlayPayload = null;
-      finish({
+  if (!res || !res.success || !nativePort) {
+    nativeOverlayPending = false;
+    return (
+      res || {
         success: false,
         unavailable: true,
-        error: err ? String(err.message || err) : "Failed to connect native overlay",
-      });
+        error: "Native overlay host not registered.",
+      }
+    );
+  }
+
+  if (hadExistingPort || !nativePortHelloOverlay) {
+    postNativeMessage({ type: "overlay_open" });
+  }
+  nativeOverlayOpen = true;
+  nativeOverlayPending = false;
+  lastNativeOverlayPayload = null;
+  pushStateToNativeOverlay(true);
+  chrome.runtime
+    .sendMessage({ type: "PIP_STATE_CHANGED", active: true })
+    .catch(() => {});
+  syncPresence().catch(() => {});
+  return { success: true, active: true, mode: "native" };
+}
+
+function formatPresenceLyricLine(text, translation, settings) {
+  const base = String(text || "").trim();
+  if (!base) return "";
+  const trans = String(translation || "").trim();
+  if (
+    trans &&
+    settings.translationLanguage &&
+    settings.translationLanguage !== "off" &&
+    settings.translationMode === "bilingual"
+  ) {
+    return `${base} (${trans})`;
+  }
+  return base;
+}
+
+function buildPresencePayload(song, lyricsState, activeLyric, settings) {
+  const key = songKey(song);
+  const posMs = Math.max(0, Math.round(estimatePosition(song)));
+  const durationMs =
+    Number.isFinite(song.duration) && song.duration > 0
+      ? Math.round(song.duration)
+      : 0;
+  const source = inferSongSource(song);
+  const matches = lyricsState && lyricsState.songKey === key;
+
+  let lyric = "";
+  const nextLines = [];
+
+  if (matches && lyricsState.instrumental) {
+    lyric = "♪ Instrumental";
+  } else if (matches && !lyricsState.loading && !lyricsState.notFound) {
+    const timed =
+      Array.isArray(lyricsState.timedLines) && lyricsState.timedLines.length > 0
+        ? lyricsState.timedLines
+        : syncer._isSynced && syncer._lines.length > 0
+          ? syncer.getTimedLines()
+          : null;
+
+    if (timed && timed.length > 0) {
+      let activeIdx = -1;
+      for (let i = 0; i < timed.length; i++) {
+        if (timed[i].time <= posMs) {
+          activeIdx = i;
+        } else {
+          break;
+        }
+      }
+      if (activeIdx >= 0) {
+        lyric = formatPresenceLyricLine(
+          timed[activeIdx].text,
+          timed[activeIdx].translation,
+          settings,
+        );
+      }
+      const horizonEndMs = posMs + 35000;
+      for (let j = activeIdx + 1; j < timed.length; j++) {
+        const line = timed[j];
+        if (!line || !Number.isFinite(line.time) || line.time <= posMs) {
+          continue;
+        }
+        if (nextLines.length >= 8 && line.time > horizonEndMs) break;
+        const formatted = formatPresenceLyricLine(
+          line.text,
+          line.translation,
+          settings,
+        );
+        if (!formatted) continue;
+        nextLines.push({ tMs: Math.round(line.time), text: formatted });
+        if (nextLines.length >= 32) break;
+      }
+    } else if (activeLyric && !activeLyric.isIntro && activeLyric.text) {
+      lyric = formatPresenceLyricLine(
+        activeLyric.text,
+        activeLyric.translation,
+        settings,
+      );
+    } else if (
+      Array.isArray(lyricsState.allLines) &&
+      lyricsState.allLines.length > 0
+    ) {
+      lyric = formatPresenceLyricLine(
+        lyricsState.allLines[0],
+        lyricsState.translatedLines && lyricsState.translatedLines[0],
+        settings,
+      );
     }
+  }
+
+  const payload = {
+    type: "presence",
+    source,
+    title: String(song.title || "").trim(),
+    artist: String(song.artist || "").trim(),
+    album: String(song.album || "").trim(),
+    cover: String(song.cover || "").trim(),
+    url: String(song.url || "").trim(),
+    positionMs: posMs,
+    durationMs,
+    paused: !!song.paused,
+    lyric,
+    nextLines,
+    songKey: key,
+  };
+
+  const sigNoPos = JSON.stringify({
+    source: payload.source,
+    title: payload.title,
+    artist: payload.artist,
+    album: payload.album,
+    cover: payload.cover,
+    url: payload.url,
+    durationMs: payload.durationMs,
+    paused: payload.paused,
+    lyric: payload.lyric,
+    nextLines: payload.nextLines,
+    songKey: payload.songKey,
   });
+
+  return { payload, sigNoPos, posMs };
+}
+
+function syncPresence(opts = {}) {
+  presenceSyncQueue = presenceSyncQueue
+    .then(() => syncPresenceInner(opts))
+    .catch(() => {});
+  return presenceSyncQueue;
+}
+
+async function syncPresenceInner({ force = false, forceConfig = false } = {}) {
+  const data = await chrome.storage.local.get([
+    "settings",
+    "syncEnabled",
+    "currentSong",
+    "lyricsState",
+    "activeLyric",
+  ]);
+  const settings = mergeSettings(data.settings);
+  const syncEnabled = data.syncEnabled !== false;
+  const song = data.currentSong || null;
+  const source = inferSongSource(song);
+  const appId = song ? resolveAppIdForSource(settings, source) : "";
+  const modeEnabled = listeningModeEnabled(settings) && syncEnabled;
+  const keepForPresence = !!(modeEnabled && song && appId);
+  const spawnForPresence = keepForPresence && !song.paused;
+
+  nativePresenceActive = keepForPresence;
+
+  const appIds = sanitizedAppIds(settings);
+  const configPayload = {
+    type: "presence_config",
+    enabled: keepForPresence,
+    appIds,
+  };
+  const configSig = JSON.stringify(configPayload);
+
+  if (!keepForPresence) {
+    if (nativePort) {
+      if (forceConfig || configSig !== lastPresenceConfigSig) {
+        lastPresenceConfigSig = configSig;
+        postNativeMessage(configPayload);
+      }
+      if (!lastPresenceCleared || force) {
+        postNativeMessage({ type: "presence_clear" });
+        lastPresenceCleared = true;
+        lastPresenceMeta = null;
+      }
+      if (!nativeOverlayOpen && !nativeOverlayPending) {
+        disconnectNativePort(true);
+      }
+    } else {
+      lastPresenceCleared = true;
+      lastPresenceMeta = null;
+    }
+    return;
+  }
+
+  if (!nativePort) {
+    if (!spawnForPresence) return;
+    const conn = await ensureNativePort({
+      wantOverlay: false,
+      wantPresence: true,
+    });
+    if (!conn || !conn.success || !nativePort) return;
+  } else if (!nativePortReady && nativeConnectPromise) {
+    const conn = await nativeConnectPromise;
+    if (!conn || !conn.success || !nativePort) return;
+  }
+
+  if (forceConfig || configSig !== lastPresenceConfigSig) {
+    lastPresenceConfigSig = configSig;
+    postNativeMessage(configPayload);
+  }
+
+  if (song.paused) {
+    if (!lastPresenceCleared || force) {
+      postNativeMessage({ type: "presence_clear" });
+      lastPresenceCleared = true;
+      lastPresenceMeta = null;
+    }
+    return;
+  }
+
+  const { payload, sigNoPos, posMs } = buildPresencePayload(
+    song,
+    data.lyricsState,
+    data.activeLyric,
+    settings,
+  );
+
+  let shouldSend =
+    force ||
+    lastPresenceCleared ||
+    !lastPresenceMeta ||
+    lastPresenceMeta.sigNoPos !== sigNoPos;
+
+  if (!shouldSend && lastPresenceMeta) {
+    const expectedPosMs =
+      lastPresenceMeta.posMs + Math.max(0, Date.now() - lastPresenceMeta.sentAt);
+    if (Math.abs(posMs - expectedPosMs) > 2000) {
+      shouldSend = true;
+    }
+  }
+
+  if (shouldSend) {
+    if (postNativeMessage(payload)) {
+      lastPresenceCleared = false;
+      lastPresenceMeta = {
+        sigNoPos,
+        posMs,
+        sentAt: Date.now(),
+        songKey: payload.songKey,
+      };
+    }
+  }
 }
 
 // Keep VireoOverlay.exe synced automatically whenever song, lyrics, or active line updates
@@ -464,6 +947,7 @@ async function fillCoverFromApis(state) {
   chrome.runtime
     .sendMessage({ type: "SONG_UPDATED", currentSong: data.currentSong, songChanged: false })
     .catch(() => {});
+  syncPresence().catch(() => {});
 }
 
 function estimatePosition(song) {
@@ -502,6 +986,7 @@ async function injectContentScriptsToOpenTabs() {
         "*://*.youtube.com/*",
         "*://music.youtube.com/*",
         "*://open.spotify.com/*",
+        "*://soundcloud.com/*",
       ],
     });
     for (const tab of tabs) {
@@ -550,6 +1035,9 @@ async function clearSongSession({
   chrome.runtime
     .sendMessage({ type: "LYRIC_CHANGED", activeLyric: null })
     .catch(() => {});
+  if (clearDiscord || removeSong) {
+    syncPresence({ force: true }).catch(() => {});
+  }
 }
 
 async function isTabAlive(tabId) {
@@ -594,7 +1082,7 @@ async function init() {
   }
 
   // Restore updateInterval setting to statusClient
-  const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  const settings = mergeSettings(data.settings);
   statusClient.setMinInterval(settings.updateInterval);
   await applyDisplayMode(settings.displayMode || "panel");
 
@@ -613,7 +1101,11 @@ async function init() {
       "lyricsState",
       "activeLyric",
     ]);
-  } else if (data.currentSong.paused || !syncEnabled) {
+  } else if (
+    data.currentSong.paused ||
+    !syncEnabled ||
+    !customStatusEnabled(settings)
+  ) {
     // Tab is still open (e.g. paused), keep song & lyrics in UI, just ensure Discord status is clean
     if (statusClient.hasToken()) {
       await statusClient.clearStatus();
@@ -622,6 +1114,7 @@ async function init() {
 
   // Ensure open media tabs have an active content script reporting state
   injectContentScriptsToOpenTabs().catch(() => {});
+  syncPresence().catch(() => {});
 }
 
 // Connect listeners to LyricsSyncer
@@ -648,6 +1141,8 @@ syncer.on("lineChanged", async (event) => {
     })
     .catch(() => {});
 
+  syncPresence().catch(() => {});
+
   if (statusClient.hasToken()) {
     // Paused: the lyric still updates in the popup, but nothing goes to Discord.
     const data = await chrome.storage.local.get([
@@ -657,13 +1152,14 @@ syncer.on("lineChanged", async (event) => {
     ]);
     if (data.syncEnabled === false) return;
     if (gen !== syncGeneration) return;
+    const settings = mergeSettings(data.settings);
+    if (!customStatusEnabled(settings)) return;
     if (event.isIntro) {
       // Song is in intro / rhythm section before first lyric:
       // Clear Discord status immediately so old song lyrics don't linger
       await statusClient.clearStatus();
     } else {
       if (!syncer._isRunning) return; // stale line, drop it
-      const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
       const statusText = buildDiscordStatusText(
         activeLyric,
         data.currentSong,
@@ -727,7 +1223,7 @@ async function triggerSongSync(song) {
       .sendMessage({ type: "LYRIC_CHANGED", activeLyric: null })
       .catch(() => {});
 
-    const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+    const settings = mergeSettings(data.settings);
 
     const result = await fetcher.fetchLyrics(
       song.title,
@@ -837,8 +1333,13 @@ async function triggerSongSync(song) {
           .catch(() => {});
 
         if (isStale()) return;
+        syncPresence().catch(() => {});
         // Paused: never push "Instrumental" to Discord either.
-        if (statusClient.hasToken() && data.syncEnabled !== false) {
+        if (
+          statusClient.hasToken() &&
+          data.syncEnabled !== false &&
+          customStatusEnabled(settings)
+        ) {
           if (!paused) {
             await statusClient.updateStatus("Instrumental", settings.emoji);
           } else {
@@ -870,6 +1371,7 @@ async function triggerSongSync(song) {
             await statusClient.clearStatus();
           }
         }
+        syncPresence().catch(() => {});
       } else if (primaryPlain) {
         syncer.loadPlainLyrics(primaryPlain, translatedPlain);
         lState.allLines = syncer.getAllLines();
@@ -894,6 +1396,7 @@ async function triggerSongSync(song) {
             await statusClient.clearStatus();
           }
         }
+        syncPresence().catch(() => {});
       }
     } else {
       if (isStale()) return;
@@ -917,6 +1420,7 @@ async function triggerSongSync(song) {
       if (statusClient.hasToken()) {
         await statusClient.clearStatus();
       }
+      syncPresence().catch(() => {});
     }
   } finally {
     if (gen === syncGeneration && inFlightSongKey === key) {
@@ -1004,8 +1508,10 @@ async function ensureLyricsAndSync(state) {
   // Song is actively playing
   if (l.instrumental) {
     if (statusClient.hasToken() && stored.syncEnabled !== false) {
-      const settings = { ...DEFAULT_SETTINGS, ...(stored.settings || {}) };
-      await statusClient.updateStatus("Instrumental", settings.emoji);
+      const settings = mergeSettings(stored.settings);
+      if (customStatusEnabled(settings)) {
+        await statusClient.updateStatus("Instrumental", settings.emoji);
+      }
     }
     return;
   }
@@ -1045,26 +1551,11 @@ async function processPlayerState(state) {
     "settings",
   ]);
 
-  const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  const settings = mergeSettings(data.settings);
 
   // Check if this source/domain is allowed
   const domain = state.domain || "";
-  let isSourceDisabled = false;
-  if (domain.includes("spotify.com") && settings.sourceSpotify === false)
-    isSourceDisabled = true;
-  if (
-    domain.includes("music.youtube.com") &&
-    settings.sourceYoutubeMusic === false
-  )
-    isSourceDisabled = true;
-  if (
-    domain.includes("youtube.com") &&
-    !domain.includes("music.youtube.com") &&
-    settings.sourceYoutube === false
-  )
-    isSourceDisabled = true;
-
-  if (isSourceDisabled) {
+  if (isSourceDisabledForDomain(domain, settings)) {
     const currentSong = data.currentSong;
     if (currentSong && currentSong.domain === state.domain) {
       await clearSongSession();
@@ -1097,6 +1588,9 @@ async function processPlayerState(state) {
   if (!state.cover && prevSong && songKey(prevSong) === songKey(state) && prevSong.cover) {
     state.cover = prevSong.cover;
   }
+  if (!state.album && prevSong && songKey(prevSong) === songKey(state) && prevSong.album) {
+    state.album = prevSong.album;
+  }
 
   // Always update current song state in storage so Now Playing & Resume Sync stay responsive
   await chrome.storage.local.set({ currentSong: state });
@@ -1111,6 +1605,33 @@ async function processPlayerState(state) {
   }
 
   const songChanged = songKey(prevSong) !== songKey(state);
+  const pausedChanged = !!prevSong?.paused !== !!state.paused;
+  const sourceChanged = inferSongSource(prevSong) !== inferSongSource(state);
+  const metadataChanged =
+    (prevSong?.cover || "") !== (state.cover || "") ||
+    (prevSong?.album || "") !== (state.album || "") ||
+    (prevSong?.url || "") !== (state.url || "") ||
+    Math.abs((prevSong?.duration || 0) - (state.duration || 0)) > 2000;
+
+  let seekDetected = false;
+  if (
+    !state.paused &&
+    lastPresenceMeta &&
+    lastPresenceMeta.songKey === songKey(state)
+  ) {
+    const curPosMs = Math.max(0, Math.round(estimatePosition(state)));
+    const expectedPosMs =
+      lastPresenceMeta.posMs + Math.max(0, Date.now() - lastPresenceMeta.sentAt);
+    if (Math.abs(curPosMs - expectedPosMs) > 2000) {
+      seekDetected = true;
+    }
+  }
+  const needsInitialPresence =
+    !state.paused &&
+    lastPresenceCleared &&
+    listeningModeEnabled(settings) &&
+    data.syncEnabled !== false &&
+    !!resolveAppIdForSource(settings, inferSongSource(state));
 
   chrome.runtime
     .sendMessage({
@@ -1134,6 +1655,17 @@ async function processPlayerState(state) {
       }
     }
     await ensureLyricsAndSync(state);
+  }
+
+  if (
+    songChanged ||
+    pausedChanged ||
+    sourceChanged ||
+    metadataChanged ||
+    seekDetected ||
+    needsInitialPresence
+  ) {
+    syncPresence().catch(() => {});
   }
 }
 
@@ -1201,7 +1733,7 @@ async function handleMessage(message, sender) {
         currentSong: data.currentSong || null,
         lyricsState: data.lyricsState || null,
         activeLyric: data.activeLyric || null,
-        settings: { ...DEFAULT_SETTINGS, ...(data.settings || {}) },
+        settings: mergeSettings(data.settings),
       };
     }
 
@@ -1312,26 +1844,28 @@ async function handleMessage(message, sender) {
         const song = songData.currentSong;
         if (song && !song.paused && songData.syncEnabled !== false) {
           const l = songData.lyricsState;
-          const settings = { ...DEFAULT_SETTINGS, ...(songData.settings || {}) };
+          const settings = mergeSettings(songData.settings);
           if (l && l.songKey === songKey(song) && !l.loading && !l.notFound) {
             await ensureLyricsAndSync(song);
-            if (l.instrumental) {
-              statusClient
-                .updateStatus("Instrumental", settings.emoji)
-                .catch(() => {});
-            } else if (
-              songData.activeLyric &&
-              !songData.activeLyric.isIntro &&
-              songData.activeLyric.text
-            ) {
-              const statusText = buildDiscordStatusText(
-                songData.activeLyric,
-                song,
-                settings,
-              );
-              statusClient
-                .updateStatus(statusText, settings.emoji)
-                .catch(() => {});
+            if (customStatusEnabled(settings)) {
+              if (l.instrumental) {
+                statusClient
+                  .updateStatus("Instrumental", settings.emoji)
+                  .catch(() => {});
+              } else if (
+                songData.activeLyric &&
+                !songData.activeLyric.isIntro &&
+                songData.activeLyric.text
+              ) {
+                const statusText = buildDiscordStatusText(
+                  songData.activeLyric,
+                  song,
+                  settings,
+                );
+                statusClient
+                  .updateStatus(statusText, settings.emoji)
+                  .catch(() => {});
+              }
             }
           } else {
             triggerSongSync(song).catch((err) =>
@@ -1371,9 +1905,10 @@ async function handleMessage(message, sender) {
           // for the next line change (the ticker keeps running while paused,
           // so syncPosition alone would not emit anything).
           const l = songData.lyricsState;
-          const settings = { ...DEFAULT_SETTINGS, ...(songData.settings || {}) };
+          const settings = mergeSettings(songData.settings);
           if (
             statusClient.hasToken() &&
+            customStatusEnabled(settings) &&
             !song.paused &&
             l &&
             l.songKey === songKey(song) &&
@@ -1405,6 +1940,7 @@ async function handleMessage(message, sender) {
           await statusClient.clearStatus();
         }
       }
+      syncPresence({ force: true, forceConfig: true }).catch(() => {});
       return { success: true };
     }
 
@@ -1417,8 +1953,8 @@ async function handleMessage(message, sender) {
         "activeLyric",
         "syncEnabled",
       ]);
-      const prevSettings = { ...DEFAULT_SETTINGS, ...(prevData.settings || {}) };
-      const fullSettings = { ...DEFAULT_SETTINGS, ...(settings || {}) };
+      const prevSettings = mergeSettings(prevData.settings);
+      const fullSettings = mergeSettings(settings);
 
       await chrome.storage.local.set({ settings: fullSettings });
       if (settings && typeof settings.updateInterval === "number") {
@@ -1432,29 +1968,21 @@ async function handleMessage(message, sender) {
         await applyDisplayMode(settings.displayMode);
       }
 
+      // If user switched away from Custom Status mode, clear lingering custom status
+      if (
+        customStatusEnabled(prevSettings) &&
+        !customStatusEnabled(fullSettings) &&
+        statusClient.hasToken()
+      ) {
+        await statusClient.clearStatus();
+      }
+
       // If current song is from a disabled source, clear it
       let isSourceDisabled = false;
       const currentSong = prevData.currentSong;
       if (currentSong && settings) {
-        const domain = currentSong.domain || "";
-        if (
-          domain.includes("spotify.com") &&
-          fullSettings.sourceSpotify === false
-        )
+        if (isSourceDisabledForDomain(currentSong.domain || "", fullSettings)) {
           isSourceDisabled = true;
-        if (
-          domain.includes("music.youtube.com") &&
-          fullSettings.sourceYoutubeMusic === false
-        )
-          isSourceDisabled = true;
-        if (
-          domain.includes("youtube.com") &&
-          !domain.includes("music.youtube.com") &&
-          fullSettings.sourceYoutube === false
-        )
-          isSourceDisabled = true;
-
-        if (isSourceDisabled) {
           await clearSongSession();
         }
       }
@@ -1478,10 +2006,11 @@ async function handleMessage(message, sender) {
         } else if (
           prevData.syncEnabled !== false &&
           !currentSong.paused &&
-          statusClient.hasToken()
+          statusClient.hasToken() &&
+          customStatusEnabled(fullSettings)
         ) {
-          // Apply new emoji / showArtist setting immediately on Discord without re-fetching lyrics
-          if (prevData.lyricsState.instrumental) {
+          // Apply new emoji / showArtist / statusMode setting immediately on Discord without re-fetching lyrics
+          if (prevData.lyricsState?.instrumental) {
             statusClient
               .updateStatus("Instrumental", fullSettings.emoji)
               .catch(() => {});
@@ -1502,6 +2031,7 @@ async function handleMessage(message, sender) {
         }
       }
 
+      syncPresence({ force: true, forceConfig: true }).catch(() => {});
       return { success: true };
     }
 
@@ -1515,7 +2045,7 @@ async function handleMessage(message, sender) {
     }
 
     case "GET_NATIVE_OVERLAY_STATUS": {
-      return { active: !!(nativeOverlayPort && nativeOverlayOpen) };
+      return { active: !!(nativePort && nativeOverlayOpen) };
     }
 
     default:
@@ -1578,6 +2108,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         chrome.runtime
           .sendMessage({ type: "LYRIC_CHANGED", activeLyric: null })
           .catch(() => {});
+        syncPresence({ force: true }).catch(() => {});
       })
       .catch((err) => {
         console.error("[Background] Error handling player close/stop:", err);
@@ -1606,7 +2137,8 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
       const isMediaUrl =
         changeInfo.url.includes("spotify.com") ||
         changeInfo.url.includes("music.youtube.com") ||
-        changeInfo.url.includes("youtube.com");
+        changeInfo.url.includes("youtube.com") ||
+        changeInfo.url.includes("soundcloud.com");
       if (!isMediaUrl) {
         await clearSongSession();
       }
@@ -1620,6 +2152,7 @@ chrome.runtime.onSuspend.addListener(() => {
     "[Background] Extension suspending or reloading. Clearing Discord status.",
   );
   syncer.stop();
+  disconnectNativePort(true);
   if (statusClient.hasToken()) {
     statusClient.clearStatus(true);
   }
@@ -1631,7 +2164,7 @@ chrome.runtime.onStartup.addListener(async () => {
     "[Background] Browser started. Checking resetSessionOnClose setting.",
   );
   const data = await chrome.storage.local.get(["settings"]);
-  const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  const settings = mergeSettings(data.settings);
   await applyDisplayMode(settings.displayMode || "panel");
   if (settings.resetSessionOnClose) {
     await chrome.storage.local.remove([
@@ -1653,7 +2186,7 @@ chrome.runtime.onStartup.addListener(async () => {
 chrome.runtime.onInstalled.addListener(async (details) => {
   if (details.reason === "install" || details.reason === "update") {
     const data = await chrome.storage.local.get(["settings"]);
-    const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+    const settings = mergeSettings(data.settings);
     if (settings.resetSessionOnClose) {
       await chrome.storage.local.remove([
         "activeToken",

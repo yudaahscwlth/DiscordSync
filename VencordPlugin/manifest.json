@@ -24,7 +24,8 @@
     "https://api.deezer.com/*",
     "*://*.youtube.com/*",
     "*://music.youtube.com/*",
-    "*://open.spotify.com/*"
+    "*://open.spotify.com/*",
+    "*://soundcloud.com/*"
   ],
   "background": {
     "service_worker": "background.js",
@@ -35,7 +36,8 @@
       "matches": [
         "*://*.youtube.com/*",
         "*://music.youtube.com/*",
-        "*://open.spotify.com/*"
+        "*://open.spotify.com/*",
+        "*://soundcloud.com/*"
       ],
       "js": [
         "content.js"

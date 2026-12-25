@@ -123,7 +123,7 @@
                 No music detected
               </h2>
               <p class="track-artist" id="track-artist">
-                Play a song on Spotify Web, YT Music, or YouTube
+                Play a song on Spotify Web, YT Music, YouTube, or SoundCloud
               </p>
             </div>
             </div>
@@ -358,9 +358,24 @@
 
             <div class="settings-row">
               <div class="setting-desc">
+                <span class="setting-name">Discord Status Mode</span>
+                <span class="setting-sub"
+                  >Show lyrics via Custom Status, Discord Listening Card (RPC),
+                  or both</span
+                >
+              </div>
+              <select class="setting-select" id="setting-status-mode">
+                <option value="custom" selected>Custom Status</option>
+                <option value="listening">Listening Card</option>
+                <option value="both">Both</option>
+              </select>
+            </div>
+
+            <div class="settings-row">
+              <div class="setting-desc">
                 <span class="setting-name">Enable Lyrics Sync</span>
                 <span class="setting-sub"
-                  >Automatically send lyrics to your Discord custom status</span
+                  >Automatically sync lyrics to Discord</span
                 >
               </div>
               <label class="switch-toggle">
@@ -483,6 +498,118 @@
             </div>
           </div>
 
+          <!-- Listening Card (Discord RPC) Card -->
+          <div class="settings-card">
+            <h3 class="pane-section-title">Listening Card (Discord RPC)</h3>
+
+            <div class="appid-list">
+              <div class="appid-row">
+                <label class="appid-label" for="setting-appid-spotify"
+                  >Spotify</label
+                >
+                <input
+                  type="text"
+                  id="setting-appid-spotify"
+                  class="appid-input"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Application ID"
+                />
+              </div>
+
+              <div class="appid-row">
+                <label class="appid-label" for="setting-appid-ytmusic"
+                  >YouTube Music</label
+                >
+                <input
+                  type="text"
+                  id="setting-appid-ytmusic"
+                  class="appid-input"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Application ID"
+                />
+              </div>
+
+              <div class="appid-row">
+                <label class="appid-label" for="setting-appid-youtube"
+                  >YouTube</label
+                >
+                <input
+                  type="text"
+                  id="setting-appid-youtube"
+                  class="appid-input"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Application ID"
+                />
+              </div>
+
+              <div class="appid-row">
+                <label class="appid-label" for="setting-appid-soundcloud"
+                  >SoundCloud</label
+                >
+                <input
+                  type="text"
+                  id="setting-appid-soundcloud"
+                  class="appid-input"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Application ID"
+                />
+              </div>
+
+              <div class="appid-row">
+                <label class="appid-label" for="setting-appid-default"
+                  >Default Fallback</label
+                >
+                <input
+                  type="text"
+                  id="setting-appid-default"
+                  class="appid-input"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Fallback App ID"
+                />
+              </div>
+            </div>
+
+            <p class="appid-hint" id="appid-validation-hint">
+              Numeric Application IDs only (digits, e.g. 123456789012345678).
+            </p>
+
+            <div class="rpc-help-box">
+              <strong>Setup:</strong>
+              <ul class="rpc-help-list">
+                <li>
+                  Create apps at
+                  <a
+                    href="https://discord.com/developers/applications"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="text-link"
+                    >discord.com/developers/applications</a
+                  >, name each app after its player (that name is what the
+                  &ldquo;Listening to&rdquo; card shows), and paste its
+                  Application ID above.
+                </li>
+                <li>
+                  The Discord desktop app must be running (uses local IPC via
+                  VireoOverlay, no user token required).
+                </li>
+                <li>
+                  Turn off PreMiD&rsquo;s presence for the same player to avoid
+                  conflicts.
+                </li>
+              </ul>
+            </div>
+          </div>
+
           <!-- Media Sources Card -->
           <div class="settings-card">
             <h3 class="pane-section-title">Allowed Media Sources</h3>
@@ -522,6 +649,19 @@
               </div>
               <label class="switch-toggle">
                 <input type="checkbox" id="setting-source-youtube" checked />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+
+            <div class="settings-row">
+              <div class="setting-desc">
+                <span class="setting-name">SoundCloud</span>
+                <span class="setting-sub"
+                  >Sync tracks from soundcloud.com</span
+                >
+              </div>
+              <label class="switch-toggle">
+                <input type="checkbox" id="setting-source-soundcloud" checked />
                 <span class="switch-slider"></span>
               </label>
             </div>

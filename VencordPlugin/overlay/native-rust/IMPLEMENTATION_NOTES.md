@@ -74,3 +74,48 @@
 - `cargo check --target x86_64-pc-windows-gnu --offline`: first run FAILED with 1 error — `WM_MOUSELEAVE` is not exported by the `windows` 0.58 crate (only `WM_NCMOUSELEAVE` 0x02A2 exists there, which is a different message). Fixed in `src/window.rs` by defining `const WM_MOUSELEAVE: u32 = 0x02A3;` locally with an explanatory comment. Do NOT "fix" this by switching to `WM_NCMOUSELEAVE` — TrackMouseEvent(TME_LEAVE) posts 0x02A3, never 0x02A2, so the close-button fade-out would stop working.
 - After the fix: `cargo check` (dev profile) PASSES with 0 errors, 0 warnings. `cargo check --release` also PASSES with 0 errors, 0 warnings.
 - NOT verified on the VM (Windows-only, needs the laptop): full `cargo build --release` link (MinGW linker is not installed on the VM; the laptop build uses MSVC via build.ps1), preview visuals, protocol test, RAM/CPU benchmark, extension integration (§6.1–§6.5).
+
+---
+
+## 4. Discord "Listening to" Rich Presence & Headless Mode
+
+### Presence Architecture (`src/discord_rpc.rs`)
+- Runs a dedicated background thread (`vireo-discord-rpc`) fed via `mpsc::Sender<PresenceCmd>` + a Win32 manual-reset wake event (`CreateEventW` / `WaitForMultipleObjects`), so Discord IPC I/O never blocks stdin reading or the overlay UI thread.
+- Connects directly to Discord desktop's local named pipes (`\\.\pipe\discord-ipc-0` .. `discord-ipc-9`) using overlapped Win32 `CreateFileW` / `ReadFile` / `WriteFile` / `GetOverlappedResult` / `CancelIoEx` with zero extra crates (reuses `windows = "0.58"` plus `Win32_Security`, `Win32_System_Pipes`, `Win32_System_Threading` and `src/json.rs`).
+- Implements full Discord IPC framing (`<opcode:u32 LE><length:u32 LE><UTF-8 JSON>`): `0` handshake (`{"v":1,"client_id":"..."}` awaiting `evt == "READY"`), `1` frame (`SET_ACTIVITY`), `2` close, `3` ping / `4` pong (automatically replies pong).
+- **Per-player card names**: Discord displays the Application Name bound to `client_id` as the "Listening to <Name>" header. When the playback source switches to a different configured Application ID, the engine sends `OP_CLOSE`, drops the pipe, reconnects with the new `client_id`, and republishes immediately.
+- **Activity payload**: `type: 2`, `status_display_type: 2`, `details: "Title — Artist"` (truncated safely to 128 chars, padded if <2 chars), `state: current lyric line` (or packed lines; falls back to song title / `"♪ Instrumental"`), `timestamps: {start, end}` epoch ms for Discord's live progress bar, `assets: {large_image, large_text}` when cover is a valid `https://` URL (<=256 bytes), and optional `buttons: [{label: "Listen on <Player>", url}]` when a valid `https://` track URL (<=512 bytes) is available.
+- **Immediate clears & backoff**: Pause, stop, no-song, presence disabled, missing App ID, or extension disconnect clears Discord's card immediately by sending best-effort `OP_CLOSE` and closing the pipe (allowing up to 400 ms grace if a `SET_ACTIVITY` ACK is in flight). If Discord desktop is closed or the pipe drops, retries back off across `[2, 5, 10, 20, 30]` s (resetting after 10 s of stable connection).
+
+### Native Messaging Extensions (`src/protocol.rs`)
+Existing binary framing (`[u32 LE length][UTF-8 JSON]`), `{"type":"ready"}` immediate handshake, `{"type":"lyric", ...}`, and `{"type":"closed"}` are unchanged. New inbound types (unknown types silently ignored):
+- `{"type":"hello","overlay":bool,"presence":bool}` — sent right after `connectNative` to declare initial intent.
+- `{"type":"overlay_open"}` / `{"type":"overlay_close"}` — show or hide the overlay window without killing headless presence.
+- `{"type":"presence_config","enabled":bool,"appIds":{"spotify":"...","ytmusic":"...","youtube":"...","soundcloud":"...","default":"..."}}` — updates per-source Application IDs and enable flag.
+- `{"type":"presence","source":"...","title":"...","artist":"...","album":"...","cover":"...","url":"...","positionMs":0,"durationMs":0,"paused":false,"lyric":"...","nextLines":[{"tMs":0,"text":"..."}],"songKey":"..."}` — updates track state and upcoming timed lyrics.
+- `{"type":"presence_clear"}` — clears active Discord presence immediately.
+
+### Rate-Limit Lookahead Scheduler
+- Enforces Discord's hard 5 `SET_ACTIVITY` updates / rolling 20 s limit (with a 200 ms safety buffer: 5 / 20,200 ms) via a persistent `RateLedger` preserved across pipe reconnects and source switches, plus single in-flight nonce ACK tracking (15 s timeout).
+- Projects playback position forward using monotonic `Instant` timestamps over a 30 s lookahead horizon of `nextLines` (at least 8 lines / 35 s pushed from `background.js`).
+- A bounded beam-search planner (`PLANNER_BEAM = 8`) decides when to spend each rate-limit slot and can pack up to 4 short consecutive lines with `" · "` (within 128 chars) during dense passages rather than overflowing the budget or showing stale lyrics.
+
+### Headless & Overlay Coexistence (`src/main.rs`, `src/window.rs`)
+- In native messaging mode, `main.rs` creates a lightweight message-only controller window (`HWND_MESSAGE`), spawns `PresenceHandle` + the stdin reader thread, and emits `{"type":"ready"}` immediately — creating **zero** D3D11/Direct2D/DirectComposition resources when running headlessly (`hello.overlay == false`).
+- **Backward compatibility**: if no `hello` message arrives within 300 ms of connect (legacy extension or `test-protocol.ps1`), the controller assumes `overlay: true` and opens the overlay window automatically.
+- On the first `overlay_open` (or `hello.overlay == true`), `WindowApp` is lazily initialized and shown. While `presence_active` is true, `overlay_close` / `✕` / `Esc` hides the window (`SW_HIDE`, stops the animation timer, saves bounds, emits `{"type":"closed"}`) so the host + presence stay alive and subsequent `overlay_open` re-shows instantaneously without tearing down WinRT's per-thread `DispatcherQueue`.
+- When presence is inactive, closing the overlay destroys the window and exits the process identically to before. Stdin EOF (extension disconnect/reload/browser close) or `{"type":"close"}` with nothing active shuts down presence (clearing Discord's card), destroys any hidden overlay window, and exits cleanly. Preview mode (`--preview` or direct launch) is completely unchanged.
+
+### Windows Verification Checklist (for asa / Windows 11 Laptop)
+- [ ] **Build & check**: Verify `cargo check --target x86_64-pc-windows-gnu --offline` (VM) and `build.ps1` MSVC release build (Windows 11) succeed cleanly with 0 errors/warnings.
+- [ ] **Legacy protocol parity**: Run `VencordPlugin\overlay\test-protocol.ps1` without changes — verify `ready` arrives <100 ms, backward-compat 300 ms timeout opens the overlay when no `hello` is sent, `close` returns `closed` + exit 0, and abrupt stdin EOF exits cleanly.
+- [ ] **Headless Listening Card**: Configure Status Mode = `Listening Card` and per-player Discord Application IDs (e.g. apps named "Spotify", "YouTube Music", "YouTube", "SoundCloud"). Play tracks on each site (including `soundcloud.com`) with Discord desktop running:
+  - [ ] Confirm "Listening to <App Name>" header switches automatically when changing sources (pipe reconnects with new `client_id`).
+  - [ ] Confirm `details` (`Title — Artist`), `state` (live synced lyrics, packed cleanly during rapid verses), album art (`large_image`), progress bar (`timestamps`), and `Listen on <Player>` button render properly.
+  - [ ] Confirm NO `VireoOverlay.exe` window appears when overlay is unpinned (and memory stays low with no GPU init).
+  - [ ] Confirm card clears immediately on pause, tab close, Pause Sync, switching Status Mode to `Custom Status`, or disabling/reloading the extension.
+  - [ ] Confirm graceful recovery with backoff when Discord desktop is closed and later restarted while music is playing.
+- [ ] **Headless + Overlay coexistence**:
+  - [ ] Start playback in Listening Card mode -> Pin lyrics -> confirm overlay opens immediately over the existing native port -> Unpin / `✕` / `Esc` -> confirm overlay hides, popup unpins, and Discord Listening Card stays live -> Pin again -> confirm overlay re-opens cleanly.
+  - [ ] Test Status Mode = `Both` (custom status + Listening Card both update) and `Custom Status` (no headless `VireoOverlay.exe` spawned unless pinned, custom status behaves identically to v40).
+- [ ] **SoundCloud**: Play/pause, seek (>2 s jump updates timestamps & lyric), track switch, prev/next transport buttons in popup, cover art display, and toggling `Allowed Media Sources -> SoundCloud` off/on.

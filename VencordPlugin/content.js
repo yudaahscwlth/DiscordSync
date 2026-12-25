@@ -23,16 +23,28 @@
     } catch (_) {}
   }
 
-  const IS_MEDIA_SITE = /(^|\.)(spotify\.com|youtube\.com)$/i.test(window.location.hostname);
+  const IS_MEDIA_SITE = /(^|\.)(spotify\.com|youtube\.com|soundcloud\.com)$/i.test(window.location.hostname);
+
+  function detectSource(hostname = window.location.hostname) {
+    const h = String(hostname || '').toLowerCase();
+    if (h.includes('spotify.com')) return 'spotify';
+    if (h.includes('music.youtube.com')) return 'ytmusic';
+    if (h.includes('youtube.com')) return 'youtube';
+    if (h.includes('soundcloud.com')) return 'soundcloud';
+    return '';
+  }
 
   let lastState = {
+    source: '',
     title: '',
     artist: '',
+    album: '',
     position: 0,
     duration: 0,
     paused: true,
     timestamp: 0,
-    cover: ''
+    cover: '',
+    url: ''
   };
 
   let pollIntervalId = null;
@@ -318,6 +330,56 @@
       };
     }
 
+    if (hostname.includes('soundcloud.com')) {
+      const extractTimeStr = (sel) => {
+        const visibleSpan = document.querySelector(`${sel} span[aria-hidden="true"]`);
+        if (visibleSpan && visibleSpan.textContent.trim()) return visibleSpan.textContent.trim();
+        const el = document.querySelector(sel);
+        if (!el) return '';
+        const match = el.textContent.match(/-?\d{1,2}:\d{2}(?::\d{2})?/);
+        return match ? match[0] : '';
+      };
+
+      const posText = extractTimeStr('.playbackTimeline__timePassed');
+      const durText = extractTimeStr('.playbackTimeline__duration');
+      let uiPos = parseTimeToMs(posText);
+      const rawDur = parseTimeToMs(durText);
+      let uiDur = (rawDur !== null && durText.trim().startsWith('-') && uiPos !== null)
+        ? uiPos + rawDur
+        : rawDur;
+
+      const progressWrapper = document.querySelector('.playbackTimeline__progressWrapper');
+      if (progressWrapper) {
+        const valNow = Number(progressWrapper.getAttribute('aria-valuenow'));
+        const valMax = Number(progressWrapper.getAttribute('aria-valuemax'));
+        if (uiPos === null && Number.isFinite(valNow) && valNow >= 0) {
+          uiPos = valNow * 1000;
+        }
+        if (uiDur === null && Number.isFinite(valMax) && valMax > 0) {
+          uiDur = valMax * 1000;
+        }
+      }
+
+      const playBtn = document.querySelector('.playControl');
+      let scPaused;
+      if (playBtn) {
+        scPaused = !playBtn.classList.contains('playing');
+      } else if (navigator.mediaSession?.playbackState === 'playing') {
+        scPaused = false;
+      } else if (navigator.mediaSession?.playbackState === 'paused') {
+        scPaused = true;
+      } else {
+        scPaused = mediaPaused ?? true;
+      }
+
+      return {
+        paused: scPaused,
+        position: uiPos ?? mediaPos ?? 0,
+        duration: uiDur ?? mediaDur ?? 0,
+        isAd: false
+      };
+    }
+
     return {
       paused: mediaPaused ?? true,
       position: mediaPos ?? 0,
@@ -340,6 +402,8 @@
     const hostname = window.location.hostname;
     let title = '';
     let artist = '';
+    let album = (navigator.mediaSession?.metadata?.album || '').trim();
+    let url = window.location.href;
 
     if (hostname.includes('spotify.com')) {
       title = queryText(
@@ -362,6 +426,16 @@
         artist = links.length > 0
           ? Array.from(links).map(a => a.textContent.trim()).join(', ')
           : artistEl.textContent.trim();
+      }
+
+      const trackLink =
+        document.querySelector('[data-testid="now-playing-widget"] a[href^="/track/"]') ||
+        document.querySelector('[data-testid="now-playing-widget"] [data-testid="context-item-info-title"] a[href]');
+      const trackHref = trackLink?.getAttribute('href');
+      if (trackHref) {
+        try {
+          url = new URL(trackHref, window.location.origin).href;
+        } catch (_) {}
       }
 
     } else if (hostname.includes('music.youtube.com')) {
@@ -397,6 +471,15 @@
           const parts = bylineEl.textContent.split(/[•·]/);
           artist = parts[0].trim();
         }
+
+        if (!album) {
+          const albumLink = Array.from(links).find(link =>
+            (link.getAttribute('href') || '').includes('browse/MPREb_')
+          );
+          if (albumLink && albumLink.textContent.trim()) {
+            album = albumLink.textContent.trim();
+          }
+        }
       }
 
       if (!title && navigator.mediaSession?.metadata?.title) {
@@ -411,7 +494,7 @@
       const hasMiniplayer = !!document.querySelector('ytd-miniplayer[active]');
 
       if (!isWatchPage && !hasMiniplayer) {
-        return { title: '', artist: '' };
+        return { title: '', artist: '', album: '', url: '' };
       }
 
       if (isWatchPage) {
@@ -455,9 +538,40 @@
         artist = parts[0].trim();
         title = parts.slice(1).join(' - ').trim();
       }
+    } else if (hostname.includes('soundcloud.com')) {
+      const titleLink = document.querySelector('.playbackSoundBadge__titleLink');
+      if (titleLink) {
+        const visibleSpan = titleLink.querySelector('span[aria-hidden="true"]');
+        title = (visibleSpan?.textContent || '').trim() ||
+                (titleLink.getAttribute('title') || '').trim() ||
+                titleLink.textContent.replace(/^current track:\s*/i, '').trim();
+        const href = titleLink.getAttribute('href');
+        if (href) {
+          try {
+            url = new URL(href, window.location.origin).href;
+          } catch (_) {}
+        }
+      }
+
+      const artistLink = document.querySelector('.playbackSoundBadge__lightLink');
+      if (artistLink) {
+        artist = (artistLink.getAttribute('title') || '').trim() ||
+                 artistLink.textContent.trim();
+      }
+
+      const ms = navigator.mediaSession?.metadata;
+      if (!title && ms?.title) {
+        title = ms.title.trim();
+      }
+      if (!artist && ms?.artist) {
+        artist = ms.artist.trim();
+      }
+      if (!album && ms?.album) {
+        album = ms.album.trim();
+      }
     }
 
-    return { title, artist };
+    return { title, artist, album, url };
   }
 
   function queryImgSrc(...selectors) {
@@ -475,9 +589,15 @@
     return src.replace(/=w\d+-h\d+(-l\d+-rj)?/, '=w540-h540-l90-rj');
   }
 
+  // SoundCloud badge artwork defaults to -t50x50 or -large; request 500x500 when present.
+  function upscaleSoundCloudArt(src) {
+    if (typeof src !== 'string') return src;
+    return src.replace(/-(?:t50x50|t120x120|t200x200|large)\.(jpg|jpeg|png|webp)(\?|$)/i, '-t500x500.$1$2');
+  }
+
   // Album cover, in priority order:
-  // 1) Media Session artwork (the player's own art — Spotify, YT Music, YouTube)
-  // 2) The player bar's cover <img> per site
+  // 1) Media Session artwork (the player's own art — Spotify, YT Music, YouTube, SoundCloud)
+  // 2) The player bar's cover <img> / background-image per site
   // 3) YouTube video thumbnail (no album art exists for plain videos)
   function scrapeCover(media = null) {
     try {
@@ -488,7 +608,10 @@
           const pb = parseInt(String(b.sizes || '0x0').split('x')[0], 10) || 0;
           return pb - pa;
         });
-        if (sorted[0] && sorted[0].src) return sorted[0].src;
+        if (sorted[0] && sorted[0].src) {
+          const src = sorted[0].src;
+          return src.includes('sndcdn.com') ? upscaleSoundCloudArt(src) : src;
+        }
       }
     } catch (_) {}
     // The video element's poster is the video thumbnail — reliable on YouTube
@@ -515,6 +638,24 @@
       );
       if (dom) return upscaleThumb(dom);
       // No DOM art — fall through to the ?v= video thumbnail below.
+    }
+    if (host.includes('soundcloud.com')) {
+      const selectors = [
+        '.playbackSoundBadge__avatar .sc-artwork',
+        '.playbackSoundBadge .sc-artwork',
+        '.playbackSoundBadge .image__full',
+        '.playbackSoundBadge span[style*="background-image"]'
+      ];
+      for (const sel of selectors) {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        const bg = el.style?.backgroundImage || getComputedStyle(el).backgroundImage || '';
+        const match = bg.match(/url\(["']?([^"')]+)["']?\)/i);
+        if (match && match[1] && !match[1].startsWith('data:') && !match[1].startsWith('blob:')) {
+          return upscaleSoundCloudArt(match[1]);
+        }
+      }
+      return '';
     }
     try {
       const id = new URLSearchParams(window.location.search).get('v');
@@ -1662,11 +1803,13 @@
       return;
     }
 
-    const { title, artist } = scrapeMetadata();
+    const { title, artist, album, url } = scrapeMetadata();
+    const source = detectSource();
+    const trackUrl = url || window.location.href;
 
     if (!title) {
       if (lastState.title) {
-        lastState = { title: '', artist: '', position: 0, duration: 0, paused: true, timestamp: 0, cover: '' };
+        lastState = { source: '', title: '', artist: '', album: '', position: 0, duration: 0, paused: true, timestamp: 0, cover: '', url: '' };
         safeSendMessage({ type: 'PLAYER_STOPPED' });
       }
       return;
@@ -1685,6 +1828,7 @@
 
     const titleChanged = title !== lastState.title || artist !== lastState.artist;
     const coverChanged = cover !== (lastState.cover || '');
+    const metaChanged = album !== (lastState.album || '') || trackUrl !== (lastState.url || '') || source !== (lastState.source || '');
 
     if (titleChanged && lastState.title) {
       const stillShowingOldEnd = duration > 0 && position > duration - 2500 && position > 10000;
@@ -1711,24 +1855,27 @@
       force ||
       titleChanged ||
       coverChanged ||
+      metaChanged ||
       pausedChanged ||
       durationChanged ||
       drifted ||
       (!paused && (now - lastState.timestamp >= 1500));
 
     if (shouldUpdate) {
-      lastState = { title, artist, position, duration, paused, timestamp: now, cover };
+      lastState = { source, title, artist, album, position, duration, paused, timestamp: now, cover, url: trackUrl };
 
       safeSendMessage({
         type: 'PLAYER_STATE',
         state: {
+          source,
           title,
           artist,
+          album,
           position,
           duration,
           paused,
           cover,
-          url: window.location.href,
+          url: trackUrl,
           domain: window.location.hostname,
           tabId: null
         }
@@ -1819,7 +1966,8 @@
           '[data-testid="control-button-playpause"]',
           'ytmusic-player-bar .play-pause-button',
           '.play-pause-button',
-          '.ytp-play-button'
+          '.ytp-play-button',
+          '.playControl'
         ) || sendPlayerKey('k', false);
       }
     } else if (action === 'next') {
@@ -1827,7 +1975,8 @@
         '[data-testid="control-button-skip-forward"]',
         'ytmusic-player-bar .next-button',
         '.next-button',
-        '.ytp-next-button'
+        '.ytp-next-button',
+        '.skipControl__next'
       ) || sendPlayerKey('N', true);
     } else if (action === 'previous') {
       if (media && media.currentTime > 3) {
@@ -1838,7 +1987,8 @@
           '[data-testid="control-button-skip-back"]',
           'ytmusic-player-bar .previous-button',
           '.previous-button',
-          '.ytp-prev-button'
+          '.ytp-prev-button',
+          '.skipControl__previous'
         ) || sendPlayerKey('P', true);
       }
     } else if (action === 'seek') {
@@ -1860,13 +2010,14 @@
           media.currentTime = Math.max(0, Math.min(maxSec, targetSec + mseOffsetSec));
           done = true;
         } else if (timing.duration > 0) {
-          // Fallback for players without direct <video>/<audio> access (e.g. Spotify Web EME)
+          // Fallback for players without direct <video>/<audio> access (e.g. Spotify Web EME, SoundCloud)
           done = seekViaProgressBar([
             '[data-testid="playback-progressbar"] [data-testid="progress-bar"]',
             '[data-testid="playback-progressbar"]',
             'ytmusic-player-bar #progress-bar #sliderBar',
             'ytmusic-player-bar #progress-bar',
-            '.ytp-progress-bar'
+            '.ytp-progress-bar',
+            '.playbackTimeline__progressWrapper'
           ], pct);
         }
         setTimeout(() => updateState(true), 120);

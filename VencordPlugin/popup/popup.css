@@ -221,8 +221,19 @@ body.panel-mode .setting-select option {
 }
 
 /* Input placeholder and the unchecked switch knob (both hard-code dark). */
-body.panel-mode .form-group input::placeholder {
+body.panel-mode .form-group input::placeholder,
+body.panel-mode .appid-input::placeholder {
   color: rgba(255, 255, 255, 0.4);
+}
+body.panel-mode .text-link {
+  text-decoration-color: rgba(255, 255, 255, 0.45);
+}
+body.panel-mode .appid-input.invalid {
+  border-color: #f87171;
+  background: rgba(248, 113, 113, 0.14);
+}
+body.panel-mode .appid-hint.is-error {
+  color: #fca5a5;
 }
 body.panel-mode .switch-slider::before {
   background-color: rgba(255, 255, 255, 0.85);
@@ -1387,6 +1398,90 @@ input:checked + .switch-slider::before {
   width: 96px;
   text-align: center;
   cursor: text;
+}
+
+/* Listening Card (Discord RPC) Application IDs */
+.appid-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.appid-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.appid-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.appid-input {
+  width: 185px;
+  background: var(--bg-surface-recessed);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.appid-input::placeholder {
+  color: rgba(20, 20, 20, 0.4);
+  font-family: var(--font-sans);
+}
+
+.appid-input:focus {
+  border-color: var(--border-focus);
+}
+
+.appid-input.invalid {
+  border-color: var(--status-danger-text);
+  background: var(--status-danger-bg);
+}
+
+.appid-hint {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-top: 8px;
+  line-height: 1.4;
+}
+
+.appid-hint.is-error {
+  color: var(--status-danger-text);
+  font-weight: 500;
+}
+
+.rpc-help-box {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-recessed);
+  border: 1px solid var(--border-default);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.rpc-help-box strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.rpc-help-list {
+  padding-left: 15px;
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 /* About & Warning Callout */
