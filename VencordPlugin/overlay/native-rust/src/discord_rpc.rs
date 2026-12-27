@@ -796,7 +796,12 @@ fn serialize_set_activity(
         push_json_str(&mut out, &state_line);
     }
 
-    // Timestamps so Discord renders the live progress bar.
+    // Timestamps so Discord renders the live progress bar. Only with a
+    // known duration: a start-only timestamp makes Discord render a green
+    // elapsed-time counter instead, which showed at every song start
+    // while the player had not reported duration yet. Without timestamps
+    // the card briefly shows title and cover, then the bar appears on the
+    // next update once duration is known.
     if track.duration_ms > 0 {
         let clamped_pos = pos_ms.clamp(0, track.duration_ms);
         let start = now_ms - clamped_pos;
@@ -805,11 +810,6 @@ fn serialize_set_activity(
         out.push_str(&start.to_string());
         out.push_str(",\"end\":");
         out.push_str(&end.to_string());
-        out.push('}');
-    } else if pos_ms >= 0 {
-        let start = now_ms - pos_ms;
-        out.push_str(",\"timestamps\":{\"start\":");
-        out.push_str(&start.to_string());
         out.push('}');
     }
 
