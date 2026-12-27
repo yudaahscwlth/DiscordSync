@@ -737,18 +737,17 @@ fn split_lyric_lines(text: &str) -> (String, Option<String>) {
     }
 }
 
-fn format_state_text(lines: &[String], fallback_title: &str) -> String {
+fn format_state_text(lines: &[String]) -> String {
+    // No lyrics (not found / still loading): empty. The card then shows only
+    // title and progress bar. Owner decision 2026-12-27; the old fallback
+    // repeated the track title as if it were a lyric line.
     let joined = lines
         .iter()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(PACK_SEPARATOR);
-    if let Some(s) = sanitize_discord_field(&joined, MAX_STATE_CHARS) {
-        return s;
-    }
-    sanitize_discord_field(fallback_title, MAX_STATE_CHARS)
-        .unwrap_or_else(|| "♪ Instrumental".to_string())
+    sanitize_discord_field(&joined, MAX_STATE_CHARS).unwrap_or_default()
 }
 
 fn now_epoch_ms() -> i64 {
@@ -785,8 +784,12 @@ fn serialize_set_activity(
     out.push_str(&pid.to_string());
     out.push_str(",\"activity\":{\"type\":2,\"status_display_type\":2,\"details\":");
     push_json_str(&mut out, &details);
-    out.push_str(",\"state\":");
-    push_json_str(&mut out, &state_line);
+    // Omit state entirely when there is no lyric: Discord rejects state
+    // shorter than 2 characters, and an empty lyric line is the point.
+    if !state_line.is_empty() {
+        out.push_str(",\"state\":");
+        push_json_str(&mut out, &state_line);
+    }
 
     // Timestamps so Discord renders the live progress bar.
     if track.duration_ms > 0 {
@@ -1643,7 +1646,7 @@ impl PresenceEngine {
         }
 
         // 7. Due now and slot is legally free -> transmit SET_ACTIVITY.
-        let state_text = format_state_text(&planned.lines, &track.title);
+        let state_text = format_state_text(&planned.lines);
         let song_key = track.song_key.clone();
         self.nonce = self.nonce.wrapping_add(1);
         let payload = serialize_set_activity(std::process::id(), self.nonce, track, &state_text, now);
