@@ -678,12 +678,33 @@ fn format_details(title: &str, artist: &str) -> String {
 const LYRIC_LINE_CHARS: usize = 32;
 
 fn split_lyric_lines(text: &str) -> (String, Option<String>) {
+    // Owner rules 2026-12-27: line one is never truncated; overflow moves
+    // to line two, and only line two may truncate. Packed lines split at
+    // the pack separator first so a lyric line never straddles both rows.
     let total = text.chars().count();
     if total <= LYRIC_LINE_CHARS {
         return (text.to_string(), None);
     }
-    // Aim for balanced lines when the whole lyric fits two lines;
-    // otherwise fill the first line and let the second truncate.
+
+    if let Some(sep_idx) = text.find(PACK_SEPARATOR) {
+        let first = &text[..sep_idx];
+        let rest = &text[sep_idx + PACK_SEPARATOR.len()..];
+        if first.chars().count() <= LYRIC_LINE_CHARS {
+            let line2 = sanitize_discord_field(rest, LYRIC_LINE_CHARS)
+                .unwrap_or_else(|| rest.to_string());
+            return (first.to_string(), Some(line2));
+        }
+        // First packed line alone overflows: break it within the limit and
+        // let its remainder lead line two.
+        let (line1, remainder) = break_within_limit(first);
+        let line2_raw = format!("{remainder}{PACK_SEPARATOR}{rest}");
+        let line2 = sanitize_discord_field(&line2_raw, LYRIC_LINE_CHARS)
+            .unwrap_or(line2_raw);
+        return (line1, Some(line2));
+    }
+
+    // Single lyric: balanced word-boundary split when it fits two lines,
+    // otherwise fill line one and let line two truncate.
     let target = if total <= LYRIC_LINE_CHARS * 2 {
         total / 2
     } else {
@@ -695,17 +716,9 @@ fn split_lyric_lines(text: &str) -> (String, Option<String>) {
             continue;
         }
         let char_idx = text[..byte_idx].chars().count();
-        if char_idx == 0 || char_idx > LYRIC_LINE_CHARS {
+        if char_idx == 0 || char_idx > LYRIC_LINE_CHARS || char_idx + 1 >= total {
             continue;
         }
-        let rest = total - char_idx - 1;
-        if rest == 0 {
-            continue;
-        }
-        // A remainder longer than one line is fine: line two truncates.
-        // Rejecting those candidates (the old rule) left long-word lines
-        // unsplit entirely, e.g. romanized Korean, so Discord truncated
-        // line one while line two sat blank.
         match best {
             None => best = Some(byte_idx),
             Some(prev) => {
@@ -718,22 +731,49 @@ fn split_lyric_lines(text: &str) -> (String, Option<String>) {
     }
     match best {
         Some(byte_idx) => {
-            // Packed lines join with " · "; never leave the separator dangling
-            // at the end of line one or the start of line two.
-            let line1 = text[..byte_idx]
-                .trim_end()
-                .trim_end_matches('·')
-                .trim_end()
-                .to_string();
-            let line2_raw = text[byte_idx + 1..]
-                .trim_start()
-                .trim_start_matches('·')
-                .trim_start();
+            let line2_raw = &text[byte_idx + 1..];
             let line2 = sanitize_discord_field(line2_raw, LYRIC_LINE_CHARS)
                 .unwrap_or_else(|| line2_raw.to_string());
+            (text[..byte_idx].to_string(), Some(line2))
+        }
+        // One word longer than a line: break at a hyphen if possible,
+        // otherwise hard-wrap at the limit. Line one still never truncates.
+        None => {
+            let (line1, remainder) = break_within_limit(text);
+            let line2 = sanitize_discord_field(&remainder, LYRIC_LINE_CHARS)
+                .unwrap_or(remainder);
             (line1, Some(line2))
         }
-        None => (text.to_string(), None),
+    }
+}
+
+/// Breaks `text` so the head fits LYRIC_LINE_CHARS: last space or hyphen
+/// within the limit, else a hard character wrap. Returns (head, remainder).
+fn break_within_limit(text: &str) -> (String, String) {
+    let mut best: Option<(usize, char)> = None; // (byte idx, break char)
+    for (byte_idx, ch) in text.char_indices() {
+        let char_idx = text[..byte_idx].chars().count();
+        if char_idx >= LYRIC_LINE_CHARS {
+            break;
+        }
+        if (ch == ' ' || ch == '-') && char_idx > 0 {
+            best = Some((byte_idx, ch));
+        }
+    }
+    match best {
+        Some((byte_idx, ' ')) => (
+            text[..byte_idx].to_string(),
+            text[byte_idx + 1..].trim_start().to_string(),
+        ),
+        Some((byte_idx, _)) => (
+            text[..byte_idx + 1].to_string(),
+            text[byte_idx + 1..].to_string(),
+        ),
+        None => {
+            let head: String = text.chars().take(LYRIC_LINE_CHARS).collect();
+            let remainder: String = text.chars().skip(LYRIC_LINE_CHARS).collect();
+            (head, remainder)
+        }
     }
 }
 
