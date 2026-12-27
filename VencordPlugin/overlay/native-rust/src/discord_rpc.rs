@@ -783,25 +783,18 @@ fn serialize_set_activity(
         (state_text.to_string(), None)
     };
 
-    // Fixed two-line lyric area (owner decision 2026-12-27): both lines are
-    // always sent so the card height never changes between one-line,
-    // two-line, and no-lyric tracks. Empty lines carry braille blanks
-    // (U+2800): they render as blank space, are not whitespace (so Discord
-    // does not trim them away), and meet the 2-character field minimum.
-    const EMPTY_LINE: &str = "\u{2800}\u{2800}";
-    let state_out = if state_line.is_empty() {
-        EMPTY_LINE
-    } else {
-        &state_line
-    };
-
+    // Card height follows the lyric line count (owner decision 2026-12-27,
+    // reverting the fixed two-line area): no state field when there is no
+    // lyric, no large_text when the lyric fits one line.
     let mut out = String::with_capacity(512);
     out.push_str("{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":");
     out.push_str(&pid.to_string());
     out.push_str(",\"activity\":{\"type\":2,\"status_display_type\":2,\"details\":");
     push_json_str(&mut out, &details);
-    out.push_str(",\"state\":");
-    push_json_str(&mut out, state_out);
+    if !state_line.is_empty() {
+        out.push_str(",\"state\":");
+        push_json_str(&mut out, &state_line);
+    }
 
     // Timestamps so Discord renders the live progress bar.
     if track.duration_ms > 0 {
@@ -826,8 +819,10 @@ fn serialize_set_activity(
     if has_cover {
         out.push_str(",\"assets\":{\"large_image\":");
         push_json_str(&mut out, cover);
-        out.push_str(",\"large_text\":");
-        push_json_str(&mut out, lyric_cont.as_deref().unwrap_or(EMPTY_LINE));
+        if let Some(cont) = &lyric_cont {
+            out.push_str(",\"large_text\":");
+            push_json_str(&mut out, cont);
+        }
         out.push('}');
     }
 
