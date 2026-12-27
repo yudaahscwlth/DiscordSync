@@ -703,9 +703,13 @@ fn split_lyric_lines(text: &str) -> (String, Option<String>) {
             continue;
         }
         let rest = total - char_idx - 1;
-        if rest == 0 || rest > LYRIC_LINE_CHARS && total <= LYRIC_LINE_CHARS * 2 {
+        if rest == 0 {
             continue;
         }
+        // A remainder longer than one line is fine: line two truncates.
+        // Rejecting those candidates (the old rule) left long-word lines
+        // unsplit entirely, e.g. romanized Korean, so Discord truncated
+        // line one while line two sat blank.
         match best {
             None => best = Some(byte_idx),
             Some(prev) => {
