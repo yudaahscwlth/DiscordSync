@@ -622,7 +622,9 @@ function buildPresencePayload(song, lyricsState, activeLyric, settings) {
   const nextLines = [];
 
   if (matches && lyricsState.instrumental) {
-    lyric = "♪ Instrumental";
+    // Empty like the not-found case (owner decision 2026-12-27): the card
+    // shows only title and progress bar when there is no lyric line.
+    lyric = "";
   } else if (matches && !lyricsState.loading && !lyricsState.notFound) {
     const timed =
       Array.isArray(lyricsState.timedLines) && lyricsState.timedLines.length > 0

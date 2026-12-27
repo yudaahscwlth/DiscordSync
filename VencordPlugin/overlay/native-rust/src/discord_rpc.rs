@@ -981,13 +981,9 @@ fn build_segments(track: &ActiveTrack, pos_ms: i64) -> Vec<LyricSegment> {
         }
     }
 
-    if active_text.is_empty() {
-        active_text = if !track.title.trim().is_empty() {
-            track.title.trim().to_string()
-        } else {
-            "♪ Instrumental".to_string()
-        };
-    }
+    // Empty active_text stays empty (no lyrics / instrumental / intro):
+    // the card shows no lyric line. Owner decision 2026-12-27; the old
+    // fallback repeated the track title here too.
 
     let mut segments = Vec::with_capacity(1 + future.len());
     let first_end = future
