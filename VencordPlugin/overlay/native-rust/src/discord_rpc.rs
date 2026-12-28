@@ -50,7 +50,7 @@ const RATE_WINDOW: Duration = Duration::from_millis(20_200);
 
 // Lookahead lyric planner constants.
 const PLAN_HORIZON_MS: f64 = 30_000.0;
-const MAX_STATE_CHARS: usize = 65; // two visual lines of ~32 chars
+const MAX_STATE_CHARS: usize = 96; // line one ~32 + line two up to ~64; wide cards show line two in full, narrow cards truncate it visually
 const MAX_DETAILS_CHARS: usize = 128;
 const MAX_IMAGE_URL_BYTES: usize = 256;
 const MAX_BUTTON_URL_BYTES: usize = 512;
@@ -696,7 +696,7 @@ fn split_lyric_lines(text: &str) -> (String, Option<String>) {
         let first = &text[..sep_idx];
         let rest = &text[sep_idx + PACK_SEPARATOR.len()..];
         if first.chars().count() <= LYRIC_LINE_CHARS {
-            let line2 = sanitize_discord_field(rest, LYRIC_LINE_CHARS)
+            let line2 = sanitize_discord_field(rest, MAX_STATE_CHARS)
                 .unwrap_or_else(|| rest.to_string());
             return (first.to_string(), Some(line2));
         }
@@ -704,7 +704,7 @@ fn split_lyric_lines(text: &str) -> (String, Option<String>) {
         // let its remainder lead line two.
         let (line1, remainder) = break_within_limit(first);
         let line2_raw = format!("{remainder}{PACK_SEPARATOR}{rest}");
-        let line2 = sanitize_discord_field(&line2_raw, LYRIC_LINE_CHARS)
+        let line2 = sanitize_discord_field(&line2_raw, MAX_STATE_CHARS)
             .unwrap_or(line2_raw);
         return (line1, Some(line2));
     }
@@ -738,7 +738,7 @@ fn split_lyric_lines(text: &str) -> (String, Option<String>) {
     match best {
         Some(byte_idx) => {
             let line2_raw = &text[byte_idx + 1..];
-            let line2 = sanitize_discord_field(line2_raw, LYRIC_LINE_CHARS)
+            let line2 = sanitize_discord_field(line2_raw, MAX_STATE_CHARS)
                 .unwrap_or_else(|| line2_raw.to_string());
             (text[..byte_idx].to_string(), Some(line2))
         }
@@ -746,7 +746,7 @@ fn split_lyric_lines(text: &str) -> (String, Option<String>) {
         // otherwise hard-wrap at the limit. Line one still never truncates.
         None => {
             let (line1, remainder) = break_within_limit(text);
-            let line2 = sanitize_discord_field(&remainder, LYRIC_LINE_CHARS)
+            let line2 = sanitize_discord_field(&remainder, MAX_STATE_CHARS)
                 .unwrap_or(remainder);
             (line1, Some(line2))
         }
