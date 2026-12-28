@@ -47,11 +47,14 @@ chrome.action.onClicked.addListener(async (tab) => {
   }
 });
 
+// Built-in Discord Application IDs (owner decision 2026-12-28): the card
+// header name comes from the application, one per player. Public client
+// IDs, safe to ship; a user-entered ID in settings overrides these.
 const DEFAULT_DISCORD_APP_IDS = {
-  spotify: "",
-  ytmusic: "",
-  youtube: "",
-  soundcloud: "",
+  spotify: "1585928886628384881",
+  ytmusic: "1585928576786767955",
+  youtube: "1585929085849174120",
+  soundcloud: "1585928682231566411",
   default: "",
 };
 
@@ -94,10 +97,15 @@ function mergeSettings(raw) {
     ...src,
     statusMode,
     discordAppIds: {
-      spotify: String(rawIds.spotify ?? "").trim(),
-      ytmusic: String(rawIds.ytmusic ?? "").trim(),
-      youtube: String(rawIds.youtube ?? "").trim(),
-      soundcloud: String(rawIds.soundcloud ?? "").trim(),
+      spotify:
+        String(rawIds.spotify ?? "").trim() || DEFAULT_DISCORD_APP_IDS.spotify,
+      ytmusic:
+        String(rawIds.ytmusic ?? "").trim() || DEFAULT_DISCORD_APP_IDS.ytmusic,
+      youtube:
+        String(rawIds.youtube ?? "").trim() || DEFAULT_DISCORD_APP_IDS.youtube,
+      soundcloud:
+        String(rawIds.soundcloud ?? "").trim() ||
+        DEFAULT_DISCORD_APP_IDS.soundcloud,
       default: String(rawIds.default ?? "").trim(),
     },
   };

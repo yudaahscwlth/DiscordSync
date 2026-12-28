@@ -1205,8 +1205,22 @@ async function loadState() {
         customInput.value = currentEmoji || "";
       }
 
-      // Load Discord RPC Application IDs
-      const appIds = settings.discordAppIds || {};
+      // Load Discord RPC Application IDs (built-in defaults shown when
+      // the user has not entered their own; mirrors background.js)
+      const BUILTIN_APP_IDS = {
+        spotify: "1585928886628384881",
+        ytmusic: "1585928576786767955",
+        youtube: "1585929085849174120",
+        soundcloud: "1585928682231566411",
+      };
+      const storedIds = settings.discordAppIds || {};
+      const appIds = {
+        spotify: storedIds.spotify || BUILTIN_APP_IDS.spotify,
+        ytmusic: storedIds.ytmusic || BUILTIN_APP_IDS.ytmusic,
+        youtube: storedIds.youtube || BUILTIN_APP_IDS.youtube,
+        soundcloud: storedIds.soundcloud || BUILTIN_APP_IDS.soundcloud,
+        default: storedIds.default || "",
+      };
       const appIdFields = [
         ["setting-appid-spotify", appIds.spotify],
         ["setting-appid-ytmusic", appIds.ytmusic],
