@@ -684,6 +684,16 @@ fn format_details(title: &str, artist: &str) -> String {
 const LYRIC_LINE_CHARS: usize = 32;
 
 fn split_lyric_lines(text: &str) -> (String, Option<String>) {
+    let (line1, line2) = split_lyric_lines_inner(text);
+    // Owner decision 2026-12-28: in the wide card each packed lyric line
+    // gets its own visual row, so separators inside line two become line
+    // breaks. The narrow card truncates line two's first row exactly as
+    // before, so its look is unchanged.
+    let line2 = line2.map(|s| s.replace(PACK_SEPARATOR, "\n"));
+    (line1, line2)
+}
+
+fn split_lyric_lines_inner(text: &str) -> (String, Option<String>) {
     // Owner rules 2026-12-27: line one is never truncated; overflow moves
     // to line two, and only line two may truncate. Packed lines split at
     // the pack separator first so a lyric line never straddles both rows.
