@@ -648,10 +648,16 @@ fn is_valid_https_url(url: &str, max_bytes: usize) -> bool {
         && !trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-fn player_button_label(_source: &str) -> &'static str {
-    // Owner decision 2026-12-27: Spotify-style "Play Along" button on the
-    // card, linking to the track in whichever player is playing.
-    "Play Along"
+fn player_button_label(source: &str) -> &'static str {
+    // Owner decision 2026-12-28: "Listen on <player>" button on the card,
+    // linking to the track in whichever player is playing.
+    match source {
+        "spotify" => "Listen on Spotify",
+        "ytmusic" => "Listen on YouTube Music",
+        "youtube" => "Listen on YouTube",
+        "soundcloud" => "Listen on SoundCloud",
+        _ => "Listen",
+    }
 }
 
 fn format_details(title: &str, artist: &str) -> String {
